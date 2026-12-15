@@ -1,0 +1,113 @@
+{
+ "brand": "@hot.andbitter",
+ "aspect": "9:16",
+ "duration": 15,
+ "default_preset": "coffee-asmr",
+ "look": "calm",
+ "lut": "",
+ "motion": "push-in",
+ "transition": "cut",
+ "drop_transition": "flash",
+ "title": {
+  "line1": "HOT & BITTER",
+  "line2": "",
+  "pos": "top",
+  "font1": "poppins:700",
+  "font2": "great-vibes:400",
+  "color1": "#FFFFFF",
+  "color2": [
+   "#FFF0BE",
+   "#DEB25C"
+  ]
+ },
+ "audio": {
+  "music_volume": 0.8,
+  "original_volume": 1.0,
+  "duck": true
+ },
+ "quality_weights": {
+  "sharp": 0.35,
+  "exposure": 0.25,
+  "stability": 0.25,
+  "composition": 0.15
+ },
+ "categories": {
+  "beans": "roasted coffee beans held in a hand or in a bowl",
+  "packaging": "a bag of coffee beans standing on a table",
+  "grinding": "a coffee grinder grinding coffee beans",
+  "tamping": "a barista tamping coffee into an espresso portafilter",
+  "brewing": "an espresso machine or pour-over dripper brewing coffee",
+  "pouring": "a liquid being poured from a jug into a glass or cup",
+  "latte art": "latte art in a cup of coffee, seen from above",
+  "final reveal": "a close-up of a finished coffee drink in a glass or cup",
+  "sipping": "a person holding a glass of coffee drink",
+  "food": "a plate of cake, pastry or food",
+  "cafe": "a cafe interior or storefront",
+  "people": "people sitting in a cafe",
+  "text card": "a recipe card full of text"
+ },
+ "presets": {
+  "cinematic": {
+   "about": "Slow, dreamy, long holds and dissolves.",
+   "beats": 2,
+   "beats_fast": 1,
+   "speed": 0.8,
+   "motion": "push-in",
+   "transition": "dissolve",
+   "audio": "mute",
+   "asmr": [],
+   "sequence": [
+    "cafe",
+    "packaging",
+    "beans",
+    "brewing",
+    "pouring",
+    "latte art",
+    "sipping",
+    "final reveal"
+   ]
+  },
+  "coffee-asmr": {
+   "about": "Close-up process shots with their real sound: grind, tamp, brew, pour.",
+   "beats": 2,
+   "beats_fast": 1,
+   "speed": 1,
+   "motion": "static",
+   "transition": "cut",
+   "audio": "original",
+   "asmr": [
+    "grinding",
+    "tamping",
+    "brewing",
+    "pouring"
+   ],
+   "sequence": [
+    "beans",
+    "grinding",
+    "tamping",
+    "brewing",
+    "pouring",
+    "latte art",
+    "final reveal"
+   ]
+  },
+  "recipe-tutorial": {
+   "about": "Clear step-by-step order, quick cuts, final cup held at the end.",
+   "beats": 1,
+   "beats_fast": 1,
+   "speed": 1,
+   "motion": "push-in",
+   "transition": "cut",
+   "audio": "mute",
+   "asmr": [],
+   "sequence": [
+    "packaging",
+    "beans",
+    "grinding",
+    "brewing",
+    "pouring",
+    "final reveal"
+   ]
+  }
+ }
+}

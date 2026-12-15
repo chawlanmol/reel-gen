@@ -1,10 +1,11 @@
-"""Shared helpers for reel-gen: probing, filters, beat grid, cache keys."""
-import json, math, os, subprocess, hashlib
+"""Shared helpers for reel-gen: probing, filters, brand profile, beat grid, cache keys."""
+import json, math, os, subprocess, hashlib, functools
 
 FPS = 30
-OUT_W, OUT_H = 1080, 1920          # final 9:16 frame
-CANVAS = (1440, 2560)              # working canvas (headroom for push-ins and pans)
-CANVAS_INTERP = (1188, 2112)       # smaller canvas when frames are interpolated (much faster)
+OUT_W, OUT_H = 1080, 1920          # default 9:16 frame (the brand profile's "aspect" can change it)
+ASPECTS = {"9:16": (1080, 1920), "4:5": (1080, 1350), "1:1": (1080, 1080)}
+# hardware video decoding on Macs (2-3x faster on 4K HEVC); frames come back to normal memory, so filters work
+HWDEC = ["-hwaccel", "videotoolbox"] if __import__("sys").platform == "darwin" else []
 PHOTO_EXT = (".jpg", ".jpeg", ".png", ".webp")
 
 # Looks. "calm" is the house grade: soft, natural, never brightened.
@@ -62,15 +63,19 @@ def canvas_filter(info, cw, ch, fx=0.5, fy=0.5):
     """Scale a video/photo to cover the canvas (tone-mapping HDR on the way) and crop around focus fx/fy."""
     sw, sh = cover_dims(info["width"], info["height"], cw, ch)
     x, y = round((sw - cw) * fx), round((sh - ch) * fy)
-    if info.get("hdr"):
+    if info.get("hdr") and not has_zscale():
+        # no zscale in this ffmpeg: approximate HLG/PQ -> SDR (install ffmpeg with zimg for true tone-mapping)
+        scale = (f"scale={sw}:{sh}:flags=lanczos:in_color_matrix=bt2020:out_color_matrix=bt709,format=yuv420p,"
+                 f"eq=contrast=1.06:saturation=1.12:gamma=0.96")
+    elif info.get("hdr"):
         scale = (f"zscale=w={sw}:h={sh}:filter=lanczos:t=linear:npl=340,format=gbrpf32le,zscale=p=bt709,"
                  f"tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p")
     else:
         scale = f"scale={sw}:{sh}:flags=lanczos,format=yuv420p"
     return f"{scale},crop={cw}:{ch}:{x}:{y}"
 
-def motion_filter(motion, dur, amount=0.04):
-    """From the canvas to the 1080x1920 frame, with a slow move over the shot."""
+def motion_filter(motion, dur, amount=0.04, OUT_W=OUT_W, OUT_H=OUT_H):
+    """From the canvas to the output frame, with a slow move over the shot."""
     D = max(dur, 1 / FPS)
     if motion == "static":
         return f"scale={OUT_W}:{OUT_H}:flags=bicubic,setsar=1"
@@ -85,12 +90,21 @@ def motion_filter(motion, dur, amount=0.04):
 def kept(plan):
     return [s for s in plan["shots"] if s.get("keep", True)]
 
+def beat_time(plan, b):
+    """Time (s) of beat number b (halves allowed) from the reel's start. Uses the song's real beat
+    timestamps when the plan has them (beat_times, from reference.py), else a steady grid of `beat`."""
+    beat, bt = float(plan.get("beat", 0.857)), plan.get("beat_times") or []
+    if len(bt) < 2: return b * beat
+    i = int(math.floor(b))
+    if i + 1 < len(bt): return bt[i] + (b - i) * (bt[i + 1] - bt[i])
+    return bt[-1] + (b - (len(bt) - 1)) * beat
+
 def grid(plan):
     """Frame-exact beat grid. Each kept shot gets n frames (its beats) and a tail for the transition after it."""
-    beat, fps = float(plan.get("beat", 0.857)), int(plan.get("fps", FPS))
-    shots, t, out = kept(plan), 0.0, []
+    fps = int(plan.get("fps", FPS))
+    shots, b, out = kept(plan), 0.0, []
     for i, s in enumerate(shots):
-        f0 = round(t * fps); t += float(s.get("beats", 1)) * beat; f1 = round(t * fps)
+        f0 = round(beat_time(plan, b) * fps); b += float(s.get("beats", 1)); f1 = round(beat_time(plan, b) * fps)
         tr = s.get("transition", "cut") if i < len(shots) - 1 else "cut"
         xf, dflt = TRANSITIONS.get(tr, (None, 0))
         tdur = float(s.get("tdur", dflt)) if xf else 0.0
@@ -99,8 +113,8 @@ def grid(plan):
         out.append(dict(shot=s, index=i, start=f0, n=f1 - f0, tail=tail, xfade=xf if tail else None))
     return out
 
-def cache_key(s, n, tail):
-    parts = [os.path.basename(s["file"]), f"{float(s.get('in', 0)):.3f}", f"{float(s.get('speed', 1)):.3f}",
+def cache_key(s, n, tail, extra=""):
+    parts = [extra, os.path.basename(s["file"]), f"{float(s.get('in', 0)):.3f}", f"{float(s.get('speed', 1)):.3f}",
              str(n), str(tail), s.get("motion", "push-in"), s.get("look", "calm"),
              f"{float(s.get('fx', 0.5)):.3f}", f"{float(s.get('fy', 0.5)):.3f}", str(os.path.getsize(s["file"]))]
     return hashlib.md5("|".join(parts).encode()).hexdigest()[:14]
@@ -110,3 +124,39 @@ def load(path):
 
 def save(obj, path):
     with open(path, "w") as f: json.dump(obj, f, indent=1)
+
+@functools.lru_cache(None)
+def has_zscale():
+    return " zscale " in run(["ffmpeg", "-hide_banner", "-filters"]).stdout
+
+@functools.lru_cache(None)
+def _profile(path):
+    return load(path) if path and os.path.exists(path) else {}
+
+def brand(plan):
+    """The brand profile named in plan["profile"] (brand-profile.json), or {}."""
+    return _profile(plan.get("profile", ""))
+
+def preset(plan):
+    b = brand(plan)
+    return b.get("presets", {}).get(plan.get("preset") or b.get("default_preset", ""), {})
+
+def dims(plan):
+    """(out_w, out_h, canvas, interp_canvas) for the profile's aspect ratio."""
+    w, h = ASPECTS.get(brand(plan).get("aspect", "9:16"), (OUT_W, OUT_H))
+    ev = lambda x: int(x) // 2 * 2
+    return w, h, (ev(w * 4 / 3), ev(h * 4 / 3)), (ev(w * 1.1), ev(h * 1.1))
+
+def look_filter(name, plan):
+    """ffmpeg filter for a look. "brand" = the profile's LUT (.cube), falling back to calm."""
+    if name == "brand":
+        lut = brand(plan).get("lut", "")
+        if lut:
+            if not os.path.isabs(lut): lut = os.path.join(os.path.dirname(os.path.abspath(plan["profile"])), lut)
+            if os.path.exists(lut): return f"lut3d=file='{lut}':interp=tetrahedral"
+        name = "calm"
+    return LOOKS.get(name, LOOKS["calm"])
+
+def has_audio(path):
+    r = run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", path])
+    return bool(r.stdout.strip())

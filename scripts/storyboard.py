@@ -9,12 +9,12 @@ usage: storyboard.py plan.json --work WORK --out storyboard.html
 """
 import argparse, base64, hashlib, json, os, sys
 sys.path.insert(0, os.path.dirname(__file__))
-from common import probe, canvas_filter, LOOKS, load, run
+from common import probe, canvas_filter, look_filter, dims, brand, load, run, HWDEC
 
 def b64(p): return "data:image/jpeg;base64," + base64.b64encode(open(p, "rb").read()).decode()
 
-def thumb(s, info, beat, work, w, h, name):
-    look = LOOKS.get(s.get("look", "calm"), LOOKS["calm"])
+def thumb(s, info, beat, work, w, h, name, plan):
+    look = look_filter(s.get("look", "calm"), plan)
     if info["photo"]: t = 0
     else:
         t = float(s.get("in", 0)) + float(s.get("beats", 1)) * beat * float(s.get("speed", 1)) / 2
@@ -22,7 +22,7 @@ def thumb(s, info, beat, work, w, h, name):
     key = hashlib.md5(f"{s['file']}|{t:.3f}|{s.get('fx', .5)}|{s.get('fy', .5)}|{look}|{w}".encode()).hexdigest()[:12]
     out = os.path.join(work, "thumbs", f"{name}_{key}.jpg")
     if not os.path.exists(out):
-        args = ["ffmpeg", "-nostdin", "-v", "error", "-y"] + ([] if info["photo"] else ["-ss", f"{t:.3f}"]) + \
+        args = ["ffmpeg", "-nostdin", "-v", "error", "-y"] + ([] if info["photo"] else HWDEC + ["-ss", f"{t:.3f}"]) + \
                ["-i", s["file"], "-frames:v", "1", "-vf", f"{canvas_filter(info, w, h, float(s.get('fx', .5)), float(s.get('fy', .5)))},{look}", "-q:v", "3", out]
         run(args)
     return out
@@ -32,34 +32,38 @@ def main():
     ap.add_argument("plan"); ap.add_argument("--work", required=True); ap.add_argument("--out", required=True)
     a = ap.parse_args()
     plan = load(a.plan); beat = float(plan.get("beat", 0.857))
+    W, H = dims(plan)[:2]
+    tw, th = 360, round(360 * H / W / 2) * 2
     os.makedirs(os.path.join(a.work, "thumbs"), exist_ok=True)
     infos, cards = {}, []
     for s in plan["shots"]:
         if s["file"] not in infos: infos[s["file"]] = probe(s["file"])
         info = infos[s["file"]]
-        p = thumb(s, info, beat, a.work, 360, 640, "t")
+        p = thumb(s, info, beat, a.work, tw, th, "t", plan)
         c = {k: v for k, v in s.items()}
         c.update(img=b64(p) if os.path.exists(p) else "", src=os.path.basename(s["file"]), photo=info["photo"],
                  srcfps=info["fps"], srcdur=round(info["duration"], 2))
         cards.append(c)
     # title preview on the first kept shot
     first = next((s for s in plan["shots"] if s.get("keep", True)), plan["shots"][0])
-    big = thumb(first, infos[first["file"]], beat, a.work, 1080, 1920, "big")
+    big = thumb(first, infos[first["file"]], beat, a.work, W, H, "big", plan)
     mock = big
     t = plan.get("title") or {}
     if (t.get("line1") or t.get("line2")) and os.path.exists(big):
         import title as T
         from PIL import Image
-        ov = T.make(t.get("line1", ""), t.get("line2", ""), t.get("pos", "top"))
+        ov = T.make(t.get("line1", ""), t.get("line2", ""), t.get("pos", "top"), W, H, brand(plan).get("title"))
         mock = os.path.join(a.work, "thumbs", "mock.jpg")
-        Image.alpha_composite(Image.open(big).convert("RGBA"), ov).convert("RGB").resize((540, 960)).save(mock, quality=86)
+        Image.alpha_composite(Image.open(big).convert("RGBA"), ov).convert("RGB").resize((W // 2, H // 2)).save(mock, quality=86)
     clean = {k: v for k, v in plan.items() if k != "shots"}
     clean["shots"] = [{k: v for k, v in s.items()} for s in plan["shots"]]
     h = hashlib.md5(json.dumps(clean, sort_keys=True).encode()).hexdigest()[:10]
     data = {k: v for k, v in plan.items() if k != "shots"}; data["shots"] = cards
     html = TEMPLATE.replace("__DATA__", json.dumps(data).replace("</", "<\\/")).replace("__HASH__", h) \
                    .replace("__MOCK__", b64(mock) if os.path.exists(mock) else "") \
-                   .replace("__TITLE__", (plan.get("project") or "Reel") + " storyboard")
+                   .replace("__TITLE__", (plan.get("project") or "Reel") + " storyboard") \
+                   .replace("__LUT__", "true" if brand(plan).get("lut") else "false") \
+                   .replace("__ASPECT__", f"{W}/{H}")
     with open(a.out, "w") as f: f.write(html)
     print(f"wrote {a.out} ({len(html) // 1024} KB, {len(cards)} shots)")
 
@@ -85,7 +89,7 @@ select,input[type=text],input[type=number]{min-height:44px;border-radius:10px;bo
 
 <style>
 .hero{background:var(--band)}.hero .wrap{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:clamp(18px,4vw,52px);align-items:center}
-.phone{border-radius:26px;overflow:hidden;border:6px solid var(--ink);aspect-ratio:9/16;background:#000}.phone img{width:100%;height:100%;object-fit:cover;display:block}
+.phone{border-radius:26px;overflow:hidden;border:6px solid var(--ink);aspect-ratio:__ASPECT__;background:#000}.phone img{width:100%;height:100%;object-fit:cover;display:block}
 .script{font-family:"Great Vibes",cursive;font-weight:400;color:var(--acc);font-size:1.3em}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px;margin-top:18px}.facts div{border-top:2px solid var(--ink);padding-top:6px}.facts b{display:block;font-size:24px}
 @media(max-width:680px){.hero .wrap{grid-template-columns:minmax(0,1fr)}.phone{max-width:240px;margin:0 auto}}
@@ -93,7 +97,7 @@ select,input[type=text],input[type=number]{min-height:44px;border-radius:10px;bo
 <section class="band hero"><div class="wrap">
 <div class="phone"><img src="__MOCK__" alt="Opening frame with the title"></div>
 <div><h1 id="pt"></h1>
-<p>Change anything below: keep or remove shots, move them, set each one's length in beats, speed, motion, look and the transition into the next shot. Your edits stay in this browser. When you're happy, press <b>Copy plan</b> at the bottom and paste it into the chat, and the video gets made from exactly this.</p>
+<p>Shots were picked and ordered automatically from your footage, cut on the song's beats. Change anything below: keep or remove shots (spares at the end are ready to add back), move them, set each one's length in beats, speed, motion, look, sound and the transition into the next shot. Your edits stay in this browser. When you're happy, press <b>Copy plan</b> at the bottom and paste it into the chat, and the video gets made from exactly this.</p>
 <div class="facts"><div><b id="fLen"></b><span class="cap">length</span></div><div><b id="fN"></b><span class="cap">shots in</span></div><div><b id="fBeat"></b><span class="cap">per beat</span></div></div>
 </div></div></section>
 
@@ -107,7 +111,7 @@ label.f{display:block;font-size:14px;font-weight:600}
 </style>
 <section class="band"><div class="wrap">
 <h2>Timeline and title</h2>
-<p class="cap">Each block is one shot, wider blocks last longer, striped ones are slowed down.</p>
+<p class="cap">Each block is one shot, wider blocks last longer, striped ones are slowed down. Cuts follow the song's real beats; changing seconds per beat switches to a steady grid.</p>
 <div class="tl" id="tl" style="margin-top:10px"></div>
 <div class="set">
 <label class="f">Title, line 1<input type="text" id="l1"></label>
@@ -119,7 +123,7 @@ label.f{display:block;font-size:14px;font-weight:600}
 <style>
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:18px}
 .card{background:var(--soft);border-radius:16px;padding:10px;display:flex;flex-direction:column;gap:8px}
-.card img{width:100%;aspect-ratio:9/16;object-fit:cover;border-radius:10px;display:block}
+.card img{width:100%;aspect-ratio:__ASPECT__;object-fit:cover;border-radius:10px;display:block}
 .card h3{font-size:16px;margin:0;line-height:1.25}.meta{font-size:13px;opacity:.8}
 .num{font-weight:700;color:var(--acc)}.card.off{opacity:.45}.card.off img{filter:grayscale(1)}
 .row{display:flex;gap:8px;flex-wrap:wrap}.row button{flex:1}
@@ -145,13 +149,13 @@ label.f{display:block;font-size:14px;font-weight:600}
 <script>
 {
 const P=__DATA__, KEY='reelgen:__HASH__';
-const B={beats:[0.5,1,1.5,2,3,4],speed:[0.5,0.6,0.75,0.8,1,1.25,1.5,2],motion:['push-in','push-out','static','pan-left','pan-right'],look:['calm','natural','warm','cool','bw'],transition:['cut','dissolve','flash','dip','slide-left','slide-right','zoom','blur']};
+const B={beats:[0.5,1,1.5,2,3,4,6,8],speed:[0.5,0.6,0.75,0.8,1,1.25,1.5,2],motion:['push-in','push-out','static','pan-left','pan-right'],look:['calm','natural','warm','cool','bw'].concat(__LUT__?['brand']:[]),transition:['cut','dissolve','flash','dip','slide-left','slide-right','zoom','blur'],audio:['mute','original']};
 const $=id=>document.getElementById(id);
 const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clone=o=>JSON.parse(JSON.stringify(o));
 let S;try{S=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){S=null}
 if(!S)S=clone(P);
-for(const s of S.shots){delete s.img;s.keep=s.keep!==false;s.beats=+s.beats||1;s.speed=+s.speed||1;s.motion=s.motion||'push-in';s.look=s.look||'calm';s.transition=s.transition||'cut';s.note=s.note||''}
+for(const s of S.shots){delete s.img;s.keep=s.keep!==false;s.beats=+s.beats||1;s.speed=+s.speed||1;s.motion=s.motion||'push-in';s.look=s.look||'calm';s.transition=s.transition||'cut';s.audio=s.audio||'mute';s.note=s.note||''}
 S.title=S.title||{};
 const store=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 const sel=(f,i,v,dis)=>'<select data-f="'+f+'" data-i="'+i+'"'+(dis?' disabled':'')+'>'+B[f].map(o=>'<option'+(String(o)===String(v)?' selected':'')+'>'+o+'</option>').join('')+'</select>';
@@ -162,14 +166,14 @@ function render(){
   $('tl').innerHTML=k.map((s,j)=>'<div class="'+(s.speed<1?'slow':'')+'" style="width:'+(s.beats*beat/tot*100)+'%" title="'+esc(s.label)+'">'+(j+1)+'</div>').join('');
   $('grid').innerHTML=S.shots.map((s,i)=>{let head;if(s.keep){n++;head='<span class="num">'+n+'</span> · '+t.toFixed(2)+'–'+(t+s.beats*beat).toFixed(2)+' s';t+=s.beats*beat}else head='<span class="num">out</span>';
     return '<article class="card'+(s.keep?'':' off')+'"><img src="'+(P.shots.find(p=>p.id===s.id)||{}).img+'" alt="'+esc(s.label)+'" loading="lazy">'+
-    '<div class="meta">'+head+'</div><h3>'+esc(s.label||s.id)+'</h3><div class="meta">'+esc(s.src)+(s.photo?' · photo':' · from '+s['in']+' s · '+s.srcfps+' fps')+'</div>'+
+    '<div class="meta">'+head+'</div><h3>'+esc(s.label||s.id)+'</h3><div class="meta">'+esc(s.src)+(s.photo?' · photo':' · from '+s['in']+' s · '+s.srcfps+' fps')+'</div>'+(s.info?'<div class="meta">'+esc(s.info)+'</div>':'')+
     '<div class="row"><button data-act="keep" data-i="'+i+'" aria-pressed="'+s.keep+'">'+(s.keep?'Keep ✓':'Add back')+'</button><button data-act="up" data-i="'+i+'" aria-label="Move earlier">↑</button><button data-act="down" data-i="'+i+'" aria-label="Move later">↓</button></div>'+
     '<div class="ctl"><label>Beats'+sel('beats',i,s.beats)+'</label><label>Speed'+sel('speed',i,s.speed,s.photo)+'</label><label>Motion'+sel('motion',i,s.motion)+'</label><label>Look'+sel('look',i,s.look)+'</label></div>'+
-    '<label class="f" style="font-size:12px">Transition into next'+sel('transition',i,s.transition)+'</label>'+
+    '<div class="ctl"><label>Transition into next'+sel('transition',i,s.transition)+'</label><label>Sound'+sel('audio',i,s.audio,s.photo)+'</label></div>'+
     '<label class="f" style="font-size:12px">Note<input type="text" data-f="note" data-i="'+i+'" value="'+esc(s.note)+'" placeholder="e.g. start later, crop left"></label></article>'}).join('');
   $('json').textContent=exportText();
 }
-function exportText(){const o=clone(S);o.shots=o.shots.map(s=>{const r={};for(const k of ['id','label','file','in','beats','speed','motion','look','transition','keep','note','fx','fy','tdur'])if(s[k]!==undefined&&s[k]!=='')r[k]=s[k];return r});return JSON.stringify(o,null,1)}
+function exportText(){const o=clone(S);o.shots=o.shots.map(s=>{const r={};for(const k of ['id','label','file','in','beats','speed','motion','look','transition','audio','keep','note','info','fx','fy','tdur'])if(s[k]!==undefined&&s[k]!=='')r[k]=s[k];return r});return JSON.stringify(o,null,1)}
 function setTitle(){$('l1').value=S.title.line1||'';$('l2').value=S.title.line2||'';$('pos').value=S.title.pos||'top';$('beat').value=S.beat||0.857}
 $('grid').addEventListener('click',e=>{const b=e.target.closest('button[data-act]');if(!b)return;const i=+b.dataset.i,a=b.dataset.act;
   if(a==='keep')S.shots[i].keep=!S.shots[i].keep;
@@ -180,7 +184,7 @@ $('grid').addEventListener('change',e=>{const el=e.target;if(!el.dataset.f)retur
 $('l1').addEventListener('input',e=>{S.title.line1=e.target.value;store();$('json').textContent=exportText()});
 $('l2').addEventListener('input',e=>{S.title.line2=e.target.value;store();$('json').textContent=exportText()});
 $('pos').addEventListener('change',e=>{S.title.pos=e.target.value;store();render()});
-$('beat').addEventListener('change',e=>{const v=+e.target.value;if(v>=0.2&&v<=3){S.beat=v;store();render()}});
+$('beat').addEventListener('change',e=>{const v=+e.target.value;if(v>=0.2&&v<=3){S.beat=v;delete S.beat_times;store();render()}});
 $('copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(exportText());$('msg').textContent='Copied. Paste it into the chat.'}catch(e){$('msg').textContent='Copy was blocked here. Open "Show the plan text", select it and copy by hand.';document.querySelector('details').open=true}});
 $('reset').addEventListener('click',()=>{S=clone(P);for(const s of S.shots){delete s.img;s.keep=s.keep!==false;s.note=s.note||''}try{localStorage.removeItem(KEY)}catch(e){}setTitle();render();$('msg').textContent='Back to the plan as it was sent.'});
 setTitle();render();

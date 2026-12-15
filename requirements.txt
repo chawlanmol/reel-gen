@@ -1,0 +1,11 @@
+pillow
+fonttools
+brotli
+numpy
+opencv-python-headless
+scenedetect
+librosa
+soundfile
+torch
+open_clip_torch
+yt-dlp

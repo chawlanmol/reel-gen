@@ -2,17 +2,59 @@
 """Join the rendered shots (hard cuts on the beat, or xfade transitions that start on the beat),
 lay the title over the whole reel, and write the final 9:16 MP4 plus a contact sheet to check it.
 
-usage: assemble.py plan.json --work WORK --out final.mp4 [--audio song.m4a --audio-start 0] [--check check.jpg]
-The file is silent unless --audio is given (only use audio the user owns or that is royalty-free;
-trending songs are added inside Instagram with "Use audio").
+usage: assemble.py plan.json --work WORK --out final.mp4 [--music | --audio song.m4a --audio-start 0] [--check check.jpg]
+
+Sound: shots with "audio": "original" keep their own sound (coffee ASMR: grinder, pour), at the
+brand profile's original_volume. Music goes in only with --music (the plan's "music": the reference
+reel's song, at the offset that puts its beats on the cuts) or --audio FILE. Only put music in a
+reel you post if the user owns it or it is royalty-free; trending songs are added inside Instagram
+with "Use audio". A --music export is still useful as a private preview to check the beat sync.
 """
 import argparse, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(__file__))
-from common import FPS, load, run
+from common import FPS, load, run, brand, dims, probe, has_audio
+
+def audio_graph(plan, shots, first_input, music, music_start, total):
+    """Inputs and filters for the sound: original clip audio placed on its shot, plus ducked music."""
+    by_id = {s["id"]: s for s in plan["shots"]}
+    av = brand(plan).get("audio", {})
+    inputs, fc, origs, k = [], [], [], first_input
+    for m in shots:
+        s = by_id.get(m["id"], {})
+        if s.get("audio") != "original": continue
+        info = probe(s["file"])
+        if info["photo"] or not has_audio(s["file"]): continue
+        sp = float(s.get("speed", 1.0)); D = (m["n"] + m["tail"]) / FPS; dur = m["n"] / FPS + 0.08
+        start = float(s.get("in", 0))
+        if start + D * sp > info["duration"] + 0.02: start = max(0.0, info["duration"] - D * sp - 0.02)  # as render.py
+        inputs += ["-ss", f"{start:.3f}", "-t", f"{dur * sp + 0.2:.3f}", "-i", s["file"]]
+        ms = round(m["start"] / FPS * 1000)
+        fc.append(f"[{k}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,atempo={sp:.4f},atrim=0:{dur:.3f},"
+                  f"afade=t=in:d=0.03,afade=t=out:st={max(0, dur - 0.08):.3f}:d=0.08,adelay={ms}:all=1,"
+                  f"volume={float(av.get('original_volume', 1.0)):.2f}[o{len(origs)}]")
+        origs.append(f"[o{len(origs)}]"); k += 1
+    parts = []
+    if origs:   # a silent track from 0 to the end anchors the mix, so every sound sits exactly on its shot
+        fc.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{total:.3f}[base]")
+        fc.append(f"[base]{''.join(origs)}amix=inputs={len(origs) + 1}:normalize=0:duration=first[orig]")
+    if music:
+        inputs += ["-ss", f"{music_start:.3f}", "-i", music]
+        fc.append(f"[{k}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume={float(av.get('music_volume', 0.8)):.2f}[mus]")
+        if origs and av.get("duck", True):
+            fc += ["[orig]asplit[o_a][o_b]", "[mus][o_b]sidechaincompress=threshold=0.04:ratio=6:attack=15:release=350[mduck]",
+                   "[mduck][o_a]amix=inputs=2:normalize=0[mix]"]
+        elif origs: fc.append("[mus][orig]amix=inputs=2:normalize=0[mix]")
+        else: fc.append("[mus]anull[mix]")
+        parts = ["mix"]
+    elif origs: parts = ["orig"]
+    if not parts: return [], [], None
+    fc.append(f"[{parts[0]}]apad,atrim=0:{total:.3f},afade=t=out:st={max(0, total - 0.4):.3f}:d=0.4[aout]")
+    return inputs, fc, "aout"
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("plan"); ap.add_argument("--work", required=True); ap.add_argument("--out", required=True)
+    ap.add_argument("--music", action="store_true", help="mix in the plan's music (reference song) too")
     ap.add_argument("--audio"); ap.add_argument("--audio-start", type=float, default=0.0)
     ap.add_argument("--check")
     a = ap.parse_args()
@@ -22,7 +64,7 @@ def main():
     inputs, fc = [], []
     for i, s in enumerate(shots):
         inputs += ["-i", s["path"]]
-        fc.append(f"[{i}:v]settb=AVTB,fps={FPS},format=yuv420p,setsar=1[v{i}]")
+        fc.append(f"[{i}:v]fps={FPS},settb=1/{FPS},format=yuv420p,setsar=1[v{i}]")
     acc, acc_len = "v0", shots[0]["n"] + shots[0]["tail"]
     for i in range(1, len(shots)):
         prev, cur = shots[i - 1], shots[i]
@@ -32,7 +74,7 @@ def main():
             fc.append(f"[{acc}][v{i}]xfade=transition={prev['xfade']}:duration={prev['tail'] / FPS:.4f}:offset={off:.4f}[{out}]")
             acc_len = acc_len - prev["tail"] + cur["n"] + cur["tail"]
         else:
-            fc.append(f"[{acc}][v{i}]concat=n=2:v=1:a=0[{out}]")
+            fc.append(f"[{acc}][v{i}]concat=n=2:v=1:a=0,settb=1/{FPS}[{out}]")
             acc_len += cur["n"] + cur["tail"]
         acc = out
     vout = acc
@@ -40,17 +82,22 @@ def main():
     if title.get("line1") or title.get("line2"):
         import title as T
         png = os.path.join(tmpdir, "title.png")
-        T.make(title.get("line1", ""), title.get("line2", ""), title.get("pos", "top")).save(png)
+        W, H = dims(plan)[:2]
+        T.make(title.get("line1", ""), title.get("line2", ""), title.get("pos", "top"), W, H,
+               brand(plan).get("title")).save(png)
         k = len(shots)
         inputs += ["-loop", "1", "-framerate", str(FPS), "-i", png]
         fc.append(f"[{vout}][{k}:v]overlay=0:0:shortest=1:format=auto,format=yuv420p[vt]")
         vout = "vt"
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y"] + inputs
     maps = ["-map", f"[{vout}]"]
-    if a.audio:
-        ai = inputs.count("-i")            # index of the audio input
-        cmd += ["-ss", f"{a.audio_start:.3f}", "-i", a.audio]
-        maps += ["-map", f"{ai}:a", "-c:a", "aac", "-b:a", "192k", "-shortest"]
+    mu = plan.get("music") or {}
+    music, mstart = (a.audio, a.audio_start) if a.audio else \
+                    ((mu.get("file"), float(mu.get("start", 0))) if a.music and mu.get("file") else (None, 0))
+    ain, afc, aout = audio_graph(plan, shots, inputs.count("-i"), music, mstart, man["frames"] / FPS)
+    if aout:
+        cmd += ain; fc += afc
+        maps += ["-map", f"[{aout}]", "-c:a", "aac", "-b:a", "192k"]
     else:
         maps += ["-an"]
     tmp_out = a.out[:-4] + "_tmp.mp4"

@@ -11,7 +11,7 @@ writes WORK/cache/<key>.mp4 and WORK/manifest.json (read by assemble.py)
 import argparse, os, sys, time
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(__file__))
-from common import (FPS, CANVAS, CANVAS_INTERP, LOOKS, probe, canvas_filter, motion_filter,
+from common import (FPS, probe, canvas_filter, motion_filter, look_filter, dims,
                     grid, cache_key, load, save, run)
 
 ENC = ["-r", str(FPS), "-c:v", "libx264", "-preset", "medium", "-crf", "15", "-pix_fmt", "yuv420p", "-an"]
@@ -22,16 +22,17 @@ def frames_in(path):
     try: return int(r.stdout.strip().split(",")[0])
     except ValueError: return -1
 
-def render_one(item, work, infos):
+def render_one(item, work, infos, plan):
     s, n, tail = item["shot"], item["n"], item["tail"]
     total = n + tail
-    out = os.path.join(work, "cache", cache_key(s, n, tail) + ".mp4")
+    W, H, CANVAS, CANVAS_INTERP = dims(plan)
+    look = look_filter(s.get("look", "calm"), plan)
+    out = os.path.join(work, "cache", cache_key(s, n, tail, f"{W}x{H}|{look}") + ".mp4")
     item["path"] = out
     if os.path.exists(out): return s.get("label", s["id"]), "cached"
     info = infos[s["file"]]
     D = total / FPS
-    look = LOOKS.get(s.get("look", "calm"), LOOKS["calm"])
-    motion = motion_filter(s.get("motion", "push-in"), D)
+    motion = motion_filter(s.get("motion", "push-in"), D, OUT_W=W, OUT_H=H)
     fx, fy = float(s.get("fx", 0.5)), float(s.get("fy", 0.5))
     tmp = out[:-4] + "_tmp.mp4"
     if info["photo"]:
@@ -71,7 +72,7 @@ def main():
     order = sorted(items, key=lambda it: not (float(it["shot"].get("speed", 1)) < 1))
     failed = False
     with ThreadPoolExecutor(a.jobs) as ex:
-        for label, msg in ex.map(lambda it: render_one(it, a.work, infos), order):
+        for label, msg in ex.map(lambda it: render_one(it, a.work, infos, plan), order):
             print(f"shot {label}: {msg}", flush=True); failed |= msg.startswith("FAILED")
     manifest = [{"id": it["shot"]["id"], "label": it["shot"].get("label", ""), "path": it["path"], "start": it["start"],
                  "n": it["n"], "tail": it["tail"], "xfade": it["xfade"]} for it in items]

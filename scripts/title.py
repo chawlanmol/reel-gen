@@ -27,22 +27,31 @@ def fontsource(pkg, pattern, out_name):
         f = TTFont(src); f.flavor = None; f.save(out)
     return out
 
-def fonts():
-    bold = "/usr/share/fonts/truetype/google-fonts/Poppins-Bold.ttf"
-    if not os.path.exists(bold): bold = fontsource("poppins", "*latin-700-normal.woff2", "Poppins-Bold.ttf")
-    script = fontsource("great-vibes", "*latin-400-normal.woff2", "GreatVibes-Regular.ttf")
-    return bold, script
+def font_file(spec):
+    """'poppins:700' -> ttf path (fetched from npm @fontsource once). A path to a .ttf/.otf is used as is."""
+    if os.path.exists(spec): return spec
+    pkg, _, weight = spec.partition(":")
+    return fontsource(pkg, f"*latin-{weight or 400}-normal.woff2", f"{pkg}-{weight or 400}.ttf")
 
-def make(line1, line2, pos="top"):
-    bold_p, script_p = fonts()
+def hexrgb(h): h = h.lstrip("#"); return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+def make(line1, line2, pos="top", W=W, H=H, style=None):
+    """Title overlay. style = the brand profile's "title" block (fonts, colours); defaults match the house style."""
+    st = style or {}
+    bold_p, script_p = font_file(st.get("font1", "poppins:700")), font_file(st.get("font2", "great-vibes:400"))
+    c1 = hexrgb(st.get("color1", "#FFFFFF"))
+    g0, g1 = [hexrgb(c) for c in (st.get("color2") or ["#FFF0BE", "#DEB25C"])]
+    k = H / 1920                    # layout was drawn for 1920 high; scale for 4:5 and 1:1
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     g = Image.new("L", (1, H), 0)
     if pos == "bottom":
-        for y in range(1050, H): g.putpixel((0, y), int(190 * ((y - 1050) / (H - 1050)) ** 1.2))
-        y1 = 1330
+        y0 = int(1050 * k)
+        for y in range(y0, H): g.putpixel((0, y), int(190 * ((y - y0) / (H - y0)) ** 1.2))
+        y1 = int(1330 * k)
     else:
-        for y in range(760): g.putpixel((0, y), int(150 * (1 - y / 760) ** 1.6))
-        y1 = 300
+        sh = int(760 * k)
+        for y in range(sh): g.putpixel((0, y), int(150 * (1 - y / sh) ** 1.6))
+        y1 = int(300 * k)
     shade = Image.new("RGBA", (W, H), (0, 0, 0, 255)); shade.putalpha(g.resize((W, H))); im = Image.alpha_composite(im, shade)
     size = 66
     probe = ImageDraw.Draw(Image.new("L", (1, 1)))
@@ -63,9 +72,9 @@ def make(line1, line2, pos="top"):
             col = Image.new("RGBA", (W, H)); d = ImageDraw.Draw(col); bb = m.getbbox() or (0, y, W, y + 1)
             for yy in range(bb[1], bb[3] + 1):
                 k = (yy - bb[1]) / max(1, bb[3] - bb[1])
-                d.line([(0, yy), (W, yy)], fill=tuple(int(a + (b - a) * k) for a, b in zip((255, 240, 190), (222, 178, 92))) + (255,))
+                d.line([(0, yy), (W, yy)], fill=tuple(int(a + (b - a) * k) for a, b in zip(g0, g1)) + (255,))
         else:
-            col = Image.new("RGBA", (W, H), (255, 255, 255, 255))
+            col = Image.new("RGBA", (W, H), c1 + (255,))
         col.putalpha(m); im = Image.alpha_composite(im, col)
 
     layer(line1, bold, y1 + (66 - size) // 2, False)

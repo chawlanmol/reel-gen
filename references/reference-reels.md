@@ -1,5 +1,7 @@
 # Reading a reference reel
 
+Normally `scripts/reference.py` does this automatically (download, beats, cuts, shot content). Use this page when the download is refused and there's no screen recording, or to check details the script can't see: on-screen text, its font and position, and colour.
+
 Instagram pages can't be fetched (WebFetch is refused), so read the reel in Claude in Chrome. If no Chrome is connected, ask for a screen recording or a few screenshots instead.
 
 ## Stepping through the video

@@ -7,7 +7,7 @@ writes WORK/clips.json and WORK/sheets/sheet_N.jpg (4 clips per sheet)
 import argparse, hashlib, os, string, sys
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(__file__))
-from common import probe, canvas_filter, run, save, PHOTO_EXT
+from common import probe, canvas_filter, run, save, PHOTO_EXT, HWDEC
 
 VIDEO_EXT = (".mov", ".mp4", ".m4v", ".mkv", ".avi", ".webm")
 
@@ -35,6 +35,12 @@ def main():
     ap.add_argument("--work", required=True)
     ap.add_argument("inputs", nargs="+")
     a = ap.parse_args()
+    run_probe(a.work, a.inputs)
+
+def run_probe(work, inputs):
+    """Probe, dedupe and draw contact sheets; returns the clip list (also saved to WORK/clips.json)."""
+    from types import SimpleNamespace
+    a = SimpleNamespace(work=work, inputs=inputs)
     os.makedirs(os.path.join(a.work, "sheets"), exist_ok=True)
     files = []
     for p in a.inputs:
@@ -61,9 +67,9 @@ def main():
         c["ts"] = [round(c["duration"] * (0.03 + 0.94 * i / (k - 1)), 2) for i in range(k)]
         for i, t in enumerate(c["ts"]):
             out = os.path.join(a.work, "sheets", f"{c['id']}_{i}.jpg")
-            jobs.append(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", str(t), "-i", c["path"], "-frames:v", "1",
+            jobs.append(["ffmpeg", "-nostdin", "-v", "error", "-y"] + HWDEC + ["-ss", str(t), "-i", c["path"], "-frames:v", "1",
                          "-vf", canvas_filter(c, tw, th), "-q:v", "4", out])
-    with ThreadPoolExecutor(2) as ex: list(ex.map(run, jobs))
+    with ThreadPoolExecutor(4) as ex: list(ex.map(run, jobs))
     F = font(16)
     for si in range(0, len(clips), 4):
         group = clips[si:si + 4]; cols = 8
@@ -86,6 +92,7 @@ def main():
         print("%3s  %-34s %-14s %dx%d%s" % (c["id"], c["name"], length, c["width"], c["height"], "  HDR" if c.get("hdr") else ""))
     for d1, d2 in dupes: print(f"duplicate skipped: {d1} = {d2}")
     print(f"{len(clips)} clips; sheets in {os.path.join(a.work, 'sheets')}")
+    return clips
 
 if __name__ == "__main__":
     main()
