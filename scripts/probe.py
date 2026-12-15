@@ -10,6 +10,24 @@ sys.path.insert(0, os.path.dirname(__file__))
 from common import probe, canvas_filter, run, save, PHOTO_EXT, HWDEC
 
 VIDEO_EXT = (".mov", ".mp4", ".m4v", ".mkv", ".avi", ".webm")
+RAW_PHOTO_EXT = (".heic", ".heif")
+
+def upright_photo(path, work):
+    """Photos as upright JPEGs: HEIC converted (macOS sips) and the EXIF rotation applied,
+    since ffmpeg ignores it. Originals are untouched; copies go to WORK/photos/."""
+    from PIL import Image, ImageOps
+    out = os.path.join(work, "photos", os.path.splitext(os.path.basename(path))[0] + ".jpg")
+    if os.path.exists(out): return out
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    src = path
+    if path.lower().endswith(RAW_PHOTO_EXT):
+        r = run(["sips", "-s", "format", "jpeg", path, "--out", out])
+        if r.returncode or not os.path.exists(out): print("can't read", path, "(convert it to JPEG)"); return None
+        src = out
+    with Image.open(src) as im:
+        if im.getexif().get(0x0112, 1) == 1 and src == path: return path
+        ImageOps.exif_transpose(im).convert("RGB").save(out, quality=95)
+    return out
 
 def md5(path):
     h = hashlib.md5()
@@ -46,11 +64,16 @@ def run_probe(work, inputs):
     for p in a.inputs:
         if os.path.isdir(p):
             for root, _, names in os.walk(p):
-                files += [os.path.join(root, n) for n in sorted(names) if n.lower().endswith(VIDEO_EXT + PHOTO_EXT)]
-        elif p.lower().endswith(VIDEO_EXT + PHOTO_EXT):
+                files += [os.path.join(root, n) for n in sorted(names) if n.lower().endswith(VIDEO_EXT + PHOTO_EXT + RAW_PHOTO_EXT)]
+        elif p.lower().endswith(VIDEO_EXT + PHOTO_EXT + RAW_PHOTO_EXT):
             files.append(p)
     seen, clips, dupes = {}, [], []
+    photos_dir = os.path.abspath(os.path.join(a.work, "photos"))
+    files = [f for f in files if not os.path.abspath(f).startswith(photos_dir + os.sep)]   # our own copies
     for f in files:
+        if f.lower().endswith(PHOTO_EXT + RAW_PHOTO_EXT):
+            f = upright_photo(f, a.work)
+            if not f: continue
         d = md5(f)
         if d in seen: dupes.append((os.path.basename(f), os.path.basename(seen[d]))); continue
         seen[d] = f
