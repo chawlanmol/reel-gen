@@ -36,6 +36,10 @@ def main():
     tw, th = 360, round(360 * H / W / 2) * 2
     os.makedirs(os.path.join(a.work, "thumbs"), exist_ok=True)
     infos, cards = {}, []
+    missing = [s for s in plan["shots"] if not os.path.exists(s["file"])]
+    for s in missing:
+        print(f"skipped {s.get('label', s['id'])}: {s['file']} no longer exists" + (" (it is IN THE REEL)" if s.get("keep", True) else ""))
+    plan["shots"] = [s for s in plan["shots"] if os.path.exists(s["file"])]
     for s in plan["shots"]:
         if s["file"] not in infos: infos[s["file"]] = probe(s["file"])
         info = infos[s["file"]]
