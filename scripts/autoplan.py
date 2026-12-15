@@ -20,10 +20,6 @@ sys.path.insert(0, os.path.dirname(__file__))
 from common import load, save
 
 SPEEDS = (0.5, 0.6, 0.75, 0.8, 1, 1.25, 1.5, 2)
-BEATS = (0.5, 1, 1.5, 2, 3, 4, 6, 8)
-
-def snap_beats(b):
-    return min(BEATS, key=lambda x: abs(x - b))
 
 def make_slots(ref, prof, pre, duration):
     """[(beats, category or None)] for the reel, plus the beat index each slot starts on."""
@@ -31,7 +27,7 @@ def make_slots(ref, prof, pre, duration):
     seq = pre.get("sequence") or []
     if len(shots) >= 3:
         # the reference sets the rhythm (cuts, holds); the preset sets the story order of your footage
-        out = [dict(beats=snap_beats(s["beats"]), category=s.get("category")) for s in shots]
+        out = [dict(beats=s["beats"], category=s.get("category")) for s in shots]
         for i, s in enumerate(out):
             if seq: s["category"] = seq[min(len(seq) - 1, i * len(seq) // len(out))]
         if seq: out[-1]["category"] = seq[-1]
@@ -81,15 +77,21 @@ def main():
     beat = ref.get("beat") or 0.6
     rel = [round(t - b0, 3) for t in bt]          # reel time 0 = the song's first beat (music starts at b0)
     slots = make_slots(ref, prof, pre, duration)
-    drops = set(ref.get("drops") or [])
+    # each drop goes to the shot playing when it hits (or one starting right on it): that shot gets the
+    # strongest footage, and the cut into it the drop transition
+    starts = [sum(x["beats"] for x in slots[:i]) for i in range(len(slots))]
+    drop_slots = set()
+    for d in ref.get("drops") or []:
+        hit = [i for i in range(1, len(slots)) if starts[i] <= d + 0.5 and d - starts[i] < slots[i]["beats"]]
+        if hit: drop_slots.add(hit[-1])
 
     pool = [s for s in segs if not s.get("reject") and not s.get("dup_of")]
     used_scene, used_clip, shots = set(), {}, []
     b = 0.0
     for i, sl in enumerate(slots):
         slot_sec = sl["beats"] * beat
-        start_beat = round(b); b += sl["beats"]
-        on_drop = any(abs(start_beat - d) <= 0.5 for d in drops) and i > 0
+        b += sl["beats"]
+        on_drop = i in drop_slots
         best, best_v = None, -9
         for s in pool:
             if (s["clip"], s["scene"]) in used_scene: continue

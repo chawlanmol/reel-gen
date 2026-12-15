@@ -149,7 +149,7 @@ label.f{display:block;font-size:14px;font-weight:600}
 <script>
 {
 const P=__DATA__, KEY='reelgen:__HASH__';
-const B={beats:[0.5,1,1.5,2,3,4,6,8],speed:[0.5,0.6,0.75,0.8,1,1.25,1.5,2],motion:['push-in','push-out','static','pan-left','pan-right'],look:['calm','natural','warm','cool','bw'].concat(__LUT__?['brand']:[]),transition:['cut','dissolve','flash','dip','slide-left','slide-right','zoom','blur'],audio:['mute','original']};
+const B={beats:[0.5,1,1.5,2,2.5,3,3.5,4,6,8],speed:[0.5,0.6,0.75,0.8,1,1.25,1.5,2],motion:['push-in','push-out','static','pan-left','pan-right'],look:['calm','natural','warm','cool','bw'].concat(__LUT__?['brand']:[]),transition:['cut','dissolve','flash','dip','slide-left','slide-right','zoom','blur'],audio:['mute','original']};
 const $=id=>document.getElementById(id);
 const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -158,7 +158,7 @@ if(!S)S=clone(P);
 for(const s of S.shots){delete s.img;s.keep=s.keep!==false;s.beats=+s.beats||1;s.speed=+s.speed||1;s.motion=s.motion||'push-in';s.look=s.look||'calm';s.transition=s.transition||'cut';s.audio=s.audio||'mute';s.note=s.note||''}
 S.title=S.title||{};
 const store=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
-const sel=(f,i,v,dis)=>'<select data-f="'+f+'" data-i="'+i+'"'+(dis?' disabled':'')+'>'+B[f].map(o=>'<option'+(String(o)===String(v)?' selected':'')+'>'+o+'</option>').join('')+'</select>';
+const sel=(f,i,v,dis)=>'<select data-f="'+f+'" data-i="'+i+'"'+(dis?' disabled':'')+'>'+(B[f].map(String).includes(String(v))||!v?B[f]:B[f].concat([v]).sort((x,y)=>typeof x==='number'?x-y:0)).map(o=>'<option'+(String(o)===String(v)?' selected':'')+'>'+o+'</option>').join('')+'</select>';
 function render(){
   const beat=+S.beat||0.857,k=S.shots.filter(s=>s.keep);let t=0,n=0;const tot=k.reduce((a,s)=>a+s.beats*beat,0);
   $('pt').innerHTML=esc(S.project||'Reel')+' <span class="script">storyboard</span>';

@@ -93,9 +93,6 @@ def cuts(video, dur, beat_times=()):
     edges = sorted({0.0, *[round(t, 3) for t in found if 0.3 < t < dur - 0.3], round(dur, 3)})
     return [(a, b) for a, b in zip(edges, edges[1:]) if b - a > 0.2]
 
-def snap(x):
-    return max(0.5, round(x * 2) / 2)
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("source"); ap.add_argument("--work", required=True)
@@ -121,13 +118,25 @@ def main():
         ref["duration"] = round(info["duration"], 3)
         beat = ref.get("beat") or 0.5
         shots = []
-        for i, (t0, t1) in enumerate(cuts(src, info["duration"], ref.get("beat_times", ()))):
+        bt = ref.get("beat_times") or []
+        def pos(t):
+            """Where time t falls in the song, in beats (half-beat steps), counted on the real beat times."""
+            if len(bt) < 2: return round(t / beat * 2) / 2
+            if t <= bt[0]: x = (t - bt[0]) / beat
+            elif t >= bt[-1]: x = len(bt) - 1 + (t - bt[-1]) / beat
+            else: x = float(np.interp(t, bt, np.arange(len(bt))))
+            return round(x * 2) / 2
+        for i, (t0, t1) in enumerate(cuts(src, info["duration"], bt)):
             frame = os.path.join(a.work, "ref_frames", f"r{i + 1}.jpg")
             os.makedirs(os.path.dirname(frame), exist_ok=True)
             run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{(t0 + t1) / 2:.3f}", "-i", src, "-frames:v", "1",
                  "-vf", "scale=-2:640", "-q:v", "3", frame])
             shots.append(dict(n=i + 1, start=t0, end=t1, seconds=round(t1 - t0, 2),
-                              beats=snap((t1 - t0) / beat), frame=frame))
+                              at_beat=max(0.0, pos(t0)), frame=frame))
+        # each shot's length = beats between its cut and the next, so holds and half-beat cuts are kept
+        # exactly and the reel never drifts off the reference's cut points
+        ends = [s["at_beat"] for s in shots[1:]] + [pos(info["duration"])]
+        for s, e in zip(shots, ends): s["beats"] = max(0.5, e - s["at_beat"])
         cats = (load(a.profile).get("categories") if a.profile else None) or {}
         if cats and shots:
             import vision
