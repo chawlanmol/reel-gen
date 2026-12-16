@@ -76,6 +76,35 @@ Sound: shots with `"audio": "original"` keep their own sound (grinder, pour) in 
 ### 7. Music
 Never put a commercial song into a reel they post: Instagram mutes reels with uploaded copyrighted audio. Send the version without `--music` for posting, and tell the user: open the reference reel, tap the audio name, **Use audio**, pick this video, and set the song start to the plan's `music.start` (0 for a reference-style plan: the song starts where the reference's does, so every effect lands on its tick).
 
+## Auto mode (unattended: `/reel-gen auto`, or the Sunday job)
+When the skill is run with `auto` (or by `automation/weekly.sh`), nobody is watching: never ask questions, make
+the sensible choice, skip the storyboard approval, and always finish with the email. Settings come from
+`automation/weekly.json` (Drive footage folder, recipients, preset, project). Work folder `~/reels/weekly/<date>/`;
+history `~/reels/weekly/history.json`: `{"references": [links used], "clips": {"<file>": "<date first used>"}}`.
+
+1. **Download the raw footage** from the Drive folder (`drive_folder_id`) into `~/reels/weekly/footage`:
+   `rclone copy gdrive: ~/reels/weekly/footage --drive-root-folder-id <id> --exclude "Finished reels/**"`
+   (weekly.sh does this before starting; re-run it if the folder is empty). Prefer clips not in history.clips.
+   No footage at all: stop and email that the folder is empty or not synced.
+2. **Find this week's trending reels** with the reel-scout skill (Way 1, in Chrome), and **pick one that suits
+   the footage**: cut to music (not talking, tutorial or song-less ASMR), 6–40 s, several shots, matching the
+   footage (cafe visit for cafe footage, coffee making for coffee footage), not in history.references; the most
+   liked that fits. Run `reference.py` on it first; fewer than 4 shots or no beat → take the next.
+   Chrome unreachable → use the newest report in `reel-scout/reports/` and say so in the email.
+3. **Make the reel in that reference's style and check it**: steps 2, 3 and 6 above with `--style reference`
+   (copy the reference exactly first): read `reference_strips.jpg` against the effect list, fix the plan and
+   footage choices, render, assemble with `--check` and read `check.jpg` (fix and re-render if broken), and make
+   the `--music` preview too. Files `<Project>_<date>.mp4` and `<Project>_<date>_preview_with_song.mp4`.
+4. **Upload the reel and the preview with the song** to the subfolder `Finished reels` inside the same Drive
+   folder (create it if missing; the footage download skips it so reels never come back as raw clips).
+5. **Email both recipients** (Gmail), subject `Sunday reel - <date>`, plain text: what the reel is in 1–2 lines,
+   the two Drive links, the reference reel and its account, the effects copied, how to post it (open the
+   reference reel, tap the audio name, Use audio, pick this video, song start 0), and the week's top 5 trending
+   reels. If any step failed and couldn't be fixed, still send it, saying what failed and the log path
+   (`~/reels/weekly/logs/<date>.log`).
+
+Then update history.json, and commit the scout report to main and push.
+
 ## Defaults that matched what this user liked
 - **With a reference: copy it exactly first** (timing, transitions, moves, colour, text, effects), then layer their changes. The items below are the brand style: for reels without a reference, or when they ask for the brand look on top.
 - Calm, natural grade (`calm`): never brightened or pushed warm unless asked.
