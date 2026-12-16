@@ -17,12 +17,14 @@ LOOKS = {
     "cool": "curves=master='0/0.02 0.5/0.5 1/0.96',colorbalance=rm=-0.03:bm=0.05:rh=-0.02:bh=0.03",
     "bw": "hue=s=0,eq=contrast=1.06",
 }
+LOOK_NAMES = list(LOOKS) + ["reference"]
 MOTIONS = ("push-in", "push-out", "static", "pan-left", "pan-right")
 # transition name -> (xfade name, default seconds). "cut" = hard cut on the beat.
 TRANSITIONS = {
     "cut": (None, 0), "dissolve": ("fade", 0.35), "flash": ("fadewhite", 0.25), "dip": ("fadeblack", 0.3),
     "slide-left": ("slideleft", 0.25), "slide-right": ("slideright", 0.25), "zoom": ("zoomin", 0.3),
     "blur": ("hblur", 0.3),
+    "zoom-blur": (None, 0.3),          # baked into the two shots by fx.py (zoom ramp + radial blur), joined by a cut
 }
 
 def run(cmd, **kw):
@@ -83,7 +85,8 @@ def motion_filter(motion, dur, amount=0.04, OUT_W=OUT_W, OUT_H=OUT_H):
         pw, ph = int(OUT_W * 1.10) // 2 * 2, int(OUT_H * 1.10) // 2 * 2
         xe = f"(iw-ow)*(t/{D:.4f})" if motion == "pan-right" else f"(iw-ow)*(1-t/{D:.4f})"
         return f"scale={pw}:{ph}:flags=bicubic,crop={OUT_W}:{OUT_H}:x='{xe}':y=(ih-oh)/2,setsar=1"
-    z = f"(1+{amount}*t/{D:.4f})" if motion != "push-out" else f"(1+{amount}*(1-t/{D:.4f}))"
+    k = f"min(1,max(0,t/{D:.4f}))"                      # clamped: the frame never gets smaller than the output
+    z = f"(1+{amount}*{k})" if motion != "push-out" else f"(1+{amount}*(1-{k}))"
     return (f"scale=w='trunc({OUT_W}*{z}/2)*2':h='trunc({OUT_H}*{z}/2)*2':eval=frame:flags=bicubic,"
             f"crop={OUT_W}:{OUT_H},setsar=1")
 
@@ -114,7 +117,7 @@ def grid(plan):
     return out
 
 def cache_key(s, n, tail, extra=""):
-    parts = [extra, os.path.basename(s["file"]), f"{float(s.get('in', 0)):.3f}", f"{float(s.get('speed', 1)):.3f}",
+    parts = [extra, json.dumps(s.get("effect") or [], sort_keys=True), str(s.get("motion_amount", "")), os.path.basename(s["file"]), f"{float(s.get('in', 0)):.3f}", f"{float(s.get('speed', 1)):.3f}",
              str(n), str(tail), s.get("motion", "push-in"), s.get("look", "calm"),
              f"{float(s.get('fx', 0.5)):.3f}", f"{float(s.get('fy', 0.5)):.3f}", str(os.path.getsize(s["file"]))]
     return hashlib.md5("|".join(parts).encode()).hexdigest()[:14]
@@ -147,8 +150,40 @@ def dims(plan):
     ev = lambda x: int(x) // 2 * 2
     return w, h, (ev(w * 4 / 3), ev(h * 4 / 3)), (ev(w * 1.1), ev(h * 1.1))
 
-def look_filter(name, plan):
-    """ffmpeg filter for a look. "brand" = the profile's LUT (.cube), falling back to calm."""
+def source_stats(src, t, info, fx=0.5, fy=0.5):
+    """Per-channel RGB mean/std of one frame of a shot (as it will be framed), cached on disk."""
+    key = hashlib.md5(f"{src}|{os.path.getsize(src)}|{t:.2f}|{fx:.3f}|{fy:.3f}".encode()).hexdigest()[:16]
+    p = os.path.join(os.path.expanduser("~/.cache/reel-gen-stats"), key + ".json")
+    if os.path.exists(p): return load(p)
+    import numpy as np
+    w, h = 180, 320
+    ss = [] if info.get("photo") else ["-ss", f"{max(0.0, t):.3f}"]
+    r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error"] + ss + ["-i", src, "-frames:v", "1", "-vf",
+                        canvas_filter(info, w * 2, h * 2, fx, fy) + f",scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                       capture_output=True)
+    x = np.frombuffer(r.stdout, np.uint8).reshape(-1, 3).astype(np.float32) if len(r.stdout) == w * h * 3 else None
+    st = dict(mean=[128.0] * 3, std=[50.0] * 3) if x is None else dict(mean=[float(v) for v in x.mean(0)], std=[float(v) for v in x.std(0)])
+    os.makedirs(os.path.dirname(p), exist_ok=True); save(st, p)
+    return st
+
+def reference_look(plan, stats):
+    """The reference's colour on this shot: each RGB channel moved toward the reference's mean and spread
+    (plan look_strength, default 0.7, so the shot keeps some of its own life)."""
+    ref = plan.get("reference_look") or {}
+    if not ref.get("mean"): return LOOKS["natural"]
+    a = float(plan.get("look_strength", 0.7))
+    ex = []
+    for c, ch in enumerate("rgb"):
+        k = min(1.6, max(0.6, ref["std"][c] / max(1.0, stats["std"][c])))
+        gain = 1 + a * (k - 1); off = a * (ref["mean"][c] - k * stats["mean"][c])
+        ex.append(f"{ch}='clip(val*{gain:.4f}+{off:.2f},0,255)'")
+    return "format=rgb24,lutrgb=" + ":".join(ex) + ",format=yuv420p"
+
+def look_filter(name, plan, stats=None):
+    """ffmpeg filter for a look. "brand" = the profile's LUT (.cube), falling back to calm.
+    "reference" = the reference reel's colour (needs the shot's stats, from source_stats)."""
+    if name == "reference":
+        return reference_look(plan, stats) if stats else LOOKS["natural"]
     if name == "brand":
         lut = brand(plan).get("lut", "")
         if lut:

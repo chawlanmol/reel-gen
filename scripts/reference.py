@@ -59,9 +59,11 @@ def beats(audio):
         before = e[max(0, i - 8):i].mean()
         if e[i] > 0.55 and e[i] - before > 0.25 and i - last >= 8:
             drops.append(i); last = i
+    # every sound hit (ticks, clicks, snaps), finer than beats: effects that step on them sync to these
+    ons = librosa.onset.onset_detect(y=y, sr=sr, hop_length=128, units="time", backtrack=False)
     return dict(tempo=round(tempo, 1), beat=round(float(np.median(np.diff(bt))), 4),
                 beat_times=[round(float(t), 3) for t in bt], energy=[round(float(v), 3) for v in e],
-                drops=drops, duration=round(len(y) / sr, 3))
+                drops=drops, duration=round(len(y) / sr, 3), onsets=[round(float(t), 3) for t in ons])
 
 def frames(video, fps, w, h, vf_extra=""):
     """Decode a video to small RGB frames (numpy, N x h x w x 3)."""
@@ -87,11 +89,26 @@ def cuts(video, dur, beat_times=()):
         if d[i] < max(6.0, 2.0 * np.percentile(win, 30)) or d[i] < d[max(lag, i - 6):i + 7].max(): continue
         t = (i - lag / 2) / fps                      # middle of the change
         if not found or t - found[-1] > 0.4: found.append(t)
+    # hard cuts frame to frame at 30 fps: catches fast montages (a cut every 0.1-0.3 s) the lag test merges
+    f30 = frames(video, 30, 72, 128)
+    hs = [cv2.calcHist([x], [0, 1, 2], None, [8, 8, 8], [0, 256] * 3).ravel() for x in f30]
+    hs = [h / max(1, h.sum()) for h in hs]
+    import style
+    gs = [cv2.cvtColor(x, cv2.COLOR_RGB2GRAY) for x in f30]
+    def same_picture(i):         # a light/tone change keeps the picture's edges; a cut doesn't
+        a, b = gs[i - 1], gs[i]
+        return a.std() > 2 and b.std() > 2 and style.same_structure(a, b) > 0.6
+    hard = [i / 30 for i in range(1, len(hs)) if 0.5 * np.abs(hs[i] - hs[i - 1]).sum() > 0.3 and not same_picture(i)]
+    # a slower (dissolve) detection near an exact frame cut is that cut; one where the picture didn't change is a light change
+    soft = [t for t in found if all(abs(t - h) > 0.2 for h in hard)
+            and not same_picture(min(len(gs) - 1, max(1, int(round(t * 30)))))]
+    found = sorted(hard + soft)
+    found = [t for k, t in enumerate(found) if k == 0 or t - found[k - 1] > 0.08]
     bt = np.array(beat_times or [])
     if len(bt):
-        found = [float(bt[np.abs(bt - t).argmin()]) if np.abs(bt - t).min() < 0.2 else t for t in found]
-    edges = sorted({0.0, *[round(t, 3) for t in found if 0.3 < t < dur - 0.3], round(dur, 3)})
-    return [(a, b) for a, b in zip(edges, edges[1:]) if b - a > 0.2]
+        found = [float(bt[np.abs(bt - t).argmin()]) if np.abs(bt - t).min() < 0.034 else t for t in found]
+    edges = sorted({0.0, *[round(t, 3) for t in found if 0.08 < t < dur - 0.08], round(dur, 3)})
+    return [(a, b) for a, b in zip(edges, edges[1:]) if b - a > 0.06]
 
 def main():
     ap = argparse.ArgumentParser()
@@ -101,7 +118,7 @@ def main():
     os.makedirs(a.work, exist_ok=True)
     src = fetch(a.source, a.work, a.cookies)
     is_audio = src.lower().endswith(AUDIO_EXT)
-    ref = {"source": a.source, "file": src}
+    ref = {"source": a.source, "file": src, "version": 2}
 
     if is_audio or has_audio(src):
         audio = os.path.join(a.work, "reference_audio.m4a")
@@ -119,13 +136,18 @@ def main():
         beat = ref.get("beat") or 0.5
         shots = []
         bt = ref.get("beat_times") or []
+        def pos_exact(t):
+            if len(bt) < 2: return t / beat
+            if t <= bt[0]: return (t - bt[0]) / beat
+            if t >= bt[-1]: return len(bt) - 1 + (t - bt[-1]) / beat
+            return float(np.interp(t, bt, np.arange(len(bt))))
         def pos(t):
-            """Where time t falls in the song, in beats (half-beat steps), counted on the real beat times."""
-            if len(bt) < 2: return round(t / beat * 2) / 2
+            """Where time t falls in the song, in beats (quarter-beat steps), counted on the real beat times."""
+            if len(bt) < 2: return round(t / beat * 4) / 4
             if t <= bt[0]: x = (t - bt[0]) / beat
             elif t >= bt[-1]: x = len(bt) - 1 + (t - bt[-1]) / beat
             else: x = float(np.interp(t, bt, np.arange(len(bt))))
-            return round(x * 2) / 2
+            return round(x * 4) / 4
         for i, (t0, t1) in enumerate(cuts(src, info["duration"], bt)):
             frame = os.path.join(a.work, "ref_frames", f"r{i + 1}.jpg")
             os.makedirs(os.path.dirname(frame), exist_ok=True)
@@ -136,7 +158,10 @@ def main():
         # each shot's length = beats between its cut and the next, so holds and half-beat cuts are kept
         # exactly and the reel never drifts off the reference's cut points
         ends = [s["at_beat"] for s in shots[1:]] + [pos(info["duration"])]
-        for s, e in zip(shots, ends): s["beats"] = max(0.5, e - s["at_beat"])
+        for s, e in zip(shots, ends): s["beats"] = max(0.25, e - s["at_beat"])
+        # exact lengths too (in beats, unrounded): a plan built from these cuts on the reference's very frames
+        ex = [max(0.0, pos_exact(s["start"])) for s in shots] + [pos_exact(info["duration"])]
+        for s, a_, b_ in zip(shots, ex, ex[1:]): s["beats_exact"] = round(max(0.05, b_ - a_), 4)
         cats = (load(a.profile).get("categories") if a.profile else None) or {}
         if cats and shots:
             import vision
@@ -145,12 +170,55 @@ def main():
             for s, p in zip(ok, vision.classify(vision.embed_images([Image.open(s["frame"]) for s in ok]), cats)):
                 s["category"] = next(iter(p)); s["confidence"] = p[s["category"]]
         ref["shots"] = shots
+        # the reference's STYLE: grade, transitions, camera moves, in-shot effects, overlay text
+        import style
+        ref.update(style.analyse(src, shots, a.work, ref.get("onsets") or []))
+        describe(ref)
         lens = [s["seconds"] for s in shots]
         print(f"edit: {len(shots)} shots in {ref['duration']:.1f}s, average {np.mean(lens):.2f}s "
               f"({np.mean([s['beats'] for s in shots]):.1f} beats)")
         sheet(shots, os.path.join(a.work, "reference_sheet.jpg"))
     save(ref, os.path.join(a.work, "reference.json"))
     print("wrote", os.path.join(a.work, "reference.json"))
+
+def beat_pos(ref, t):
+    """'b12' on a beat, 'b12+1/2' on the half, 'b12+1/4' on a quarter, else the nearest beat with an offset"""
+    bt = ref.get("beat_times") or []
+    if len(bt) < 2: return "?"
+    x = float(np.interp(t, bt, np.arange(len(bt)), left=(t - bt[0]) / ref["beat"], right=len(bt) - 1 + (t - bt[-1]) / ref["beat"]))
+    q = round(x * 4) / 4
+    if abs(x - q) * ref["beat"] > 0.045: return f"b{x:.2f}"
+    whole, frac = int(q // 1), q % 1
+    return f"b{whole}" + {0: "", 0.25: "+1/4", 0.5: "+1/2", 0.75: "+3/4"}[frac]
+
+def describe(ref):
+    g = ref.get("grade") or {}
+    if g: print(f"look: brightness {g['brightness']:.2f}, contrast {g['contrast']:.2f}, saturation {g['saturation']:.2f}, "
+                f"warmth {g['warmth']:+.2f}")
+    for s in ref["shots"]:
+        bits = [s.get("transition_in", "cut") + (f" {s['tdur_in']}s" if s.get("tdur_in") else ""),
+                s.get("motion", "static") + (f" {s['motion_amount']:g}" if s.get("motion_amount") else "")]
+        for e in s.get("effects") or []:
+            on = lambda ts: ", ".join(f"{t:.2f}s={beat_pos(ref, t)}" for t in ts)
+            if e["type"] == "text-reveal":
+                bits.append(f"text reveal {' / '.join(repr(l['text']) for l in e['lines'])} in {len(e['ticks'])} steps"
+                            + (f", dark from {e['dark_from']}s" if e.get("dark_from") else "") + f" [{on(e['ticks'])}]")
+            elif e["type"] == "panels":
+                bits.append(f"{len(e['boxes'])} {e['orientation']} panels pop on black [{on(e['ticks'])}], fill at {e['fill']}s")
+            elif e["type"] in ("punch-in", "punch-out", "tone"):
+                tj = e.get("tone")
+                bits.append(f"{e['type']}" + (f" x{e['zoom']}" if e.get("zoom") else "") + f" at {on([e['t']])}"
+                            + (f" (tone: brightness x{tj['brightness']}, saturation x{tj['saturation']}, warmth {tj['warmth']:+})" if tj else ""))
+        mc = s.get("match_cut")
+        if mc:
+            tj = mc.get("tone")
+            bits.insert(1, "match cut (same place" + (f", zoom x{mc['zoom']}" if abs(mc['zoom'] - 1) > 0.04 else "")
+                        + (f", tone: brightness x{tj['brightness']}, saturation x{tj['saturation']}, warmth {tj['warmth']:+}" if tj else "") + ")")
+        print(f"  shot {s['n']:>2} @{s['start']:.2f}s={beat_pos(ref, s['start'])}  " + " · ".join(bits))
+    for t in ref.get("texts") or []:
+        print(f"  overlay text '{t['text']}' {t['start']:.1f}-{t['end']:.1f}s {t['anim']} {t['color']} at {t['box']}")
+    if not ref.get("texts"): print("  overlay text: none found")
+    print("look at:", ref.get("strips"))
 
 def sheet(shots, out):
     from PIL import Image, ImageDraw

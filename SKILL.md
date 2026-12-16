@@ -1,9 +1,11 @@
 ---
 name: reel-gen
-description: Turn the user's own raw clips and photos into a beat-cut vertical reel in the style of a reference reel. Automatically reads the reference (song beats, drops, cuts), scores and labels the footage, picks and orders the best moments onto the beat, applies the brand profile (@hot.andbitter: fonts, colours, LUT, presets Cinematic / Coffee ASMR / Recipe Tutorial), and recommends an editable storyboard before rendering the final video. Use whenever the user shares a reference reel plus raw footage (uploads, a Drive folder or a folder on their Mac) and wants it edited "like this reel", asks for a storyboard before a video, or says reel-gen.
+description: Turn the user's own raw clips and photos into a beat-cut vertical reel that copies a reference reel exactly, then layers the user's changes on top. Automatically reads the reference (song beats and ticks, every cut, transitions, camera moves, colour, on-screen text, and effects like signs lighting up letter by letter, slabs of picture popping in, punch-ins and tone changes), scores and labels the footage, picks and orders the best moments onto the beat, applies the brand profile (@hot.andbitter: fonts, colours, LUT, presets Cinematic / Coffee ASMR / Recipe Tutorial), and recommends an editable storyboard before rendering the final video. Use whenever the user shares a reference reel plus raw footage (uploads, a Drive folder or a folder on their Mac) and wants it edited "like this reel", asks for a storyboard before a video, or says reel-gen.
 ---
 
 # reel-gen
+
+**The rule: copy the reference first, exactly, then change things on top.** The draft reproduces the reference's timing to the frame (so every cut and effect lands on the same beat, half beat or tick), its transitions, camera moves, colour, on-screen text and in-shot effects, on the user's footage. The brand profile (calm grade, push-in, brand title) is NOT applied over it; it is only used when the user asks for it or there is no reference. Missing an effect the reference has is a bug in the draft.
 
 Raw footage + a reference reel in, a finished 9:16 reel out, with the user steering every shot through a storyboard page before anything is rendered. Real footage only: the point is to show the real place, drink or moment, so never swap in AI-generated scenes unless the user explicitly asks for AI video (that is a different tool, e.g. Canva's video generator).
 
@@ -18,7 +20,7 @@ Ask once, as a short checklist, for whatever is missing:
 - **Reference reel**: a link (Instagram, TikTok, YouTube) or a screen recording of it. Its sound gives the beats; its edit gives the rhythm.
 - **Raw footage**: attached here, a Google Drive folder, or a folder on their Mac (`references/footage-sources.md`). Any order, any number of clips.
 - **Preset**: Cinematic, Coffee ASMR or Recipe Tutorial (default from the profile). Say what each means in a few words if they're unsure.
-- **On-screen title**: line 1 defaults to the brand name; offer 2–3 taglines for line 2 if they have none.
+- **On-screen title**: only if the reference has on-screen text (then their words go in its place, size, colour and animation) or they ask for one. A reference with no title gets no title.
 
 ### 2. One command: reference + footage → recommended plan and storyboard
 ```
@@ -26,19 +28,30 @@ $PY scripts/auto.py --work WORK --reference "<reel link or file>" --preset coffe
     --project "<Project>" --line2 "<tagline>" <footage files or folders>
 ```
 It runs, in order (each script also works alone):
-- `reference.py`: downloads the reel (yt-dlp), finds the song's tempo, **every real beat timestamp**, energy and drops (librosa), every cut including dissolves, each shot's length in beats and what it shows (OpenCLIP). If the download fails, add `--cookies-from-browser chrome` or use a screen recording.
+- `reference.py` + `style.py`: downloads the reel (yt-dlp); the song's tempo, **every beat**, every sound hit (onsets), energy and drops (librosa); **every cut** frame-exact, including dissolves and fast montages (a cut every 0.1 s); and the reference's **style**, each with its exact time and where it falls in the song (`b12`, `b12+1/2`, `b12+1/4`):
+  - transitions into each shot: cut, dissolve, flash, dip to black, **zoom-blur** (the picture smears into the cut), **match cut** (same place, new zoom or look);
+  - camera move per shot (push-in/out, pan, static, and how much);
+  - **text reveals**: lettering (a sign, or a caption) that goes dark and lights up letter by letter, line by line, read with on-device OCR (Apple Vision);
+  - **slabs / panels**: vertical or horizontal windows of picture popping in one by one over a black or darkened frame, then opening to full frame;
+  - **punch-ins** and **tone changes** (brightness, saturation, warmth jumping in one frame) inside a shot;
+  - overlay text (words, place, size, colour, timing, type-on);
+  - the reel's colour (grade);
+  - `reference_strips.jpg`: every shot's first 1.6 s at 10 fps, one row per shot.
+  It prints all of this as a list. If the download fails, add `--cookies-from-browser chrome` or use a screen recording.
 - `analyze.py`: dedupes, splits clips into scenes (PySceneDetect), scores every ~3 s window for sharpness, exposure, stability and composition (OpenCV), rejects blurry/shaky/badly exposed windows and near-duplicates, and labels each one (grinding, brewing, pouring, final reveal…). Cached per clip.
-- `autoplan.py`: the reference sets the rhythm (number of shots, beats per shot), the preset sets the story order; each slot gets the best unused window of the right kind, fitted to its length (slowed down to 0.5× if short). Hook and drops get the strongest shots; the cut into a drop gets the profile's drop transition. ASMR shots keep their own sound. Up to 12 good spares are added unkept.
+- `autoplan.py` (`--style reference`, the default with a reference): one slot per reference shot with its **exact** length, so the reel runs on the reference's own clock (the song plays from 0, as it does there). Each slot copies its shot's transition, camera move, the reference's colour (`look: reference`) and its effects with their timing: a text reveal goes on the footage with the biggest readable lettering (OCR finds the user's own sign; if there is none it becomes a typed-on caption of their name in the same place), slabs, punch-ins and tone jumps go on the slot's footage, and a match cut continues the previous shot's footage in its new look. The preset only decides which footage goes where. `--style brand` is the old behaviour (profile look, push-in, drop flash, brand title). ASMR shots keep their own sound. Spares are added unkept.
 - `storyboard.py`: the page.
 
 Takes about 1–3 minutes (most of it the first look at the footage).
 
 ### 3. Check the draft before showing it
-The labels are a model's guesses, so look before you publish: read `WORK/reference_sheet.jpg` (the reference's shots, with beats) and the contact sheets in `WORK/sheets/`, and skim the plan printout. Fix in `WORK/plan.json`:
+**First, the reference inventory.** Read `WORK/reference_strips.jpg` row by row next to the printed list, and write down every effect you can see: text appearing or lighting up, slabs/panels, flashes, zoom-blurs, punch-ins, speed changes, colour changes, overlay text, anything else. Every one must be in `reference.json` and in the plan (each shot's `effect` list, `transition`, `motion`, `texts`). If the strip shows something the list doesn't: say so, add it to the plan by hand with the reference's timing (seconds from the shot's start), and if it is a new kind of effect, add a detector for it to `style.py` so the next reference gets it automatically. Then render the reel and lay it next to the reference (`style.strips(...)` on both files with the reference's shots) to check that each effect happens on the same frame.
+
+Then the footage. The labels are a model's guesses, so look before you publish: the contact sheets in `WORK/sheets/` and the plan printout. Fix in `WORK/plan.json`:
 - a shot in the wrong step (e.g. a juice glass labelled "packaging"): swap in a better window or a spare;
 - the hook must be the strongest image; the last shot the payoff (finished drink) that loops back;
 - don't repeat near-identical framing back to back.
-Correct the `label` too. Then rebuild: `$PY scripts/storyboard.py WORK/plan.json --work WORK --out WORK/storyboard.html`. Tell the user the brief in 2–3 lines (tempo, shot count, length, where the drops are).
+Correct the `label` too. Then rebuild: `$PY scripts/storyboard.py WORK/plan.json --work WORK --out WORK/storyboard.html`. Tell the user the brief in a few lines: tempo, shot count, length, and **the list of effects copied, with when they happen** (e.g. "0.3–1.3 s: your sign lights up letter by letter on the ticks; 1.6/1.9/2.2 s: three vertical slabs pop in"). Say plainly if any effect couldn't be copied and why.
 
 ### 4. Publish the storyboard
 Publish it as an artifact page (title "<Project> storyboard"). Every later version is a republish of the same artifact, so the user keeps one link. Tell the user in a few lines what the plan is (hook, holds, drop, title) and how to use the page: change shots, add spares back, then **Copy plan** and paste it here. Nothing is rendered until they say go.
@@ -61,12 +74,13 @@ Only changed shots re-render. Slow motion on 24/30 fps footage is motion-interpo
 Sound: shots with `"audio": "original"` keep their own sound (grinder, pour) in the file. `--music` also mixes the reference song, offset so its beats land on the cuts and ducked under ASMR sounds: use that for a **private preview** to check the sync, or for music the user owns. `--audio FILE` mixes any other owned or royalty-free track.
 
 ### 7. Music
-Never put a commercial song into a reel they post: Instagram mutes reels with uploaded copyrighted audio. Send the version without `--music` for posting, and tell the user: open the reference reel, tap the audio name, **Use audio**, pick this video, and set the song start so the first beat lands on the first cut (the plan's `music.start` says where that is in the song).
+Never put a commercial song into a reel they post: Instagram mutes reels with uploaded copyrighted audio. Send the version without `--music` for posting, and tell the user: open the reference reel, tap the audio name, **Use audio**, pick this video, and set the song start to the plan's `music.start` (0 for a reference-style plan: the song starts where the reference's does, so every effect lands on its tick).
 
 ## Defaults that matched what this user liked
+- **With a reference: copy it exactly first** (timing, transitions, moves, colour, text, effects), then layer their changes. The items below are the brand style: for reels without a reference, or when they ask for the brand look on top.
 - Calm, natural grade (`calm`): never brightened or pushed warm unless asked.
 - Hard cuts on every beat (the song's real beats, not a fixed grid); slow 4% push-in on every shot; slow-motion sections for a dreamy middle.
-- Title on screen the whole reel: line 1 bold white capitals ("PLACE, AREA"), line 2 gold script tagline, upper third with a soft shade; `bottom` when the top of the opening frame is busy. Text stays inside the 3:4 crop that Instagram's profile grid shows (y 240–1680).
+- Brand title, when wanted, on screen the whole reel: line 1 bold white capitals ("PLACE, AREA"), line 2 gold script tagline, upper third with a soft shade; `bottom` when the top of the opening frame is busy. Text stays inside the 3:4 crop that Instagram's profile grid shows (y 240–1680).
 - File names: letters, digits, `_` and `-` only.
 
 ## Things that went wrong before (so they don't again)
@@ -80,3 +94,8 @@ Never put a commercial song into a reel they post: Instagram mutes reels with up
 - 4K HEVC decoding is the slow part of analysis: frames are dropped to 4 fps before scaling and decoded with VideoToolbox.
 - In-point + length can run past the end of a short clip at slow speeds; `render.py` pulls the start earlier automatically, and fails loudly if a shot still comes up short.
 - Fonts come from npm `@fontsource/*` (GitHub raw downloads are often blocked); `title.py` fetches them on first use.
+- The first version only looked at one frame from the middle of each reference shot, so everything happening *inside* shots was missed (a sign lighting up letter by letter, slabs popping in, a cool-to-warm match cut, a fast montage), and the brand style replaced the reference's. Now `style.py` reads the reference at 30 fps, and the strips must be checked against the plan every time.
+- Effects step on the reference's own picture timing, not on detected sound onsets: the song plays from the same point, so copying the frames copies the sync.
+- A sign going dark or a tone change is not a cut: cuts need the picture's structure to change, not just its light (`style.same_structure`, `style.relate`).
+- Slabs often sit over the same scene darkened almost to black, not pure black, and night skies are dark too: slabs are bright bands with straight long sides whose short ends stop inside the frame.
+- A text reveal needs the lettering lifted off the wall: the wall is the dominant colour around it, fitted as a smooth surface; overlapping text boxes give the letters to the smaller (inner) box.

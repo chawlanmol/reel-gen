@@ -10,6 +10,7 @@ reel's song, at the offset that puts its beats on the cuts) or --audio FILE. Onl
 reel you post if the user owns it or it is royalty-free; trending songs are added inside Instagram
 with "Use audio". A --music export is still useful as a private preview to check the beat sync.
 """
+import numpy as np
 import argparse, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(__file__))
 from common import FPS, load, run, brand, dims, probe, has_audio
@@ -91,6 +92,25 @@ def main():
         en = f":enable='gte(t,{float(title['start']):.3f})'" if float(title.get("start") or 0) > 0 else ""
         fc.append(f"[{vout}][{k}:v]overlay=0:0:shortest=1:format=auto{en},format=yuv420p[vt]")
         vout = "vt"
+    # on-screen texts copied from the reference: shown, or typed on letter by letter on their ticks
+    for j, tx in enumerate(plan.get("texts") or []):
+        import title as T
+        W, H = dims(plan)[:2]
+        st, en = float(tx["start"]), float(tx["end"])
+        n = sum(ch.isalnum() for ch in tx["text"])
+        steps = [(st, en, None)]
+        if tx.get("anim") == "type-on" and tx.get("ticks"):
+            tk = [float(x) for x in tx["ticks"]]
+            per = np.array_split(np.arange(n), len(tk)) if n >= len(tk) else [np.array([i]) for i in range(n)]
+            ends = [int(p[-1]) + 1 for p in per if len(p)]
+            steps = [(tk[k], tk[k + 1] if k + 1 < len(ends) else en, ends[k]) for k in range(len(ends))]
+        for k, (a0, a1, upto) in enumerate(steps):
+            png = os.path.join(tmpdir, f"text{j}_{k}.png")
+            T.text_image(tx, W, H, upto).save(png)
+            idx = inputs.count("-i")
+            inputs += ["-loop", "1", "-framerate", str(FPS), "-i", png]
+            fc.append(f"[{vout}][{idx}:v]overlay=0:0:shortest=1:format=auto:enable='between(t,{a0:.3f},{a1 - 0.001:.3f})',format=yuv420p[tx{j}_{k}]")
+            vout = f"tx{j}_{k}"
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y"] + inputs
     maps = ["-map", f"[{vout}]"]
     mu = plan.get("music") or {}

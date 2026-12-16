@@ -81,6 +81,35 @@ def make(line1, line2, pos="top", W=W, H=H, style=None):
     layer(line2, script, y1 + (88 if line1 else 0), True)
     return im
 
+def text_image(spec, W=W, H=H, upto=None):
+    """One on-screen text copied from the reference: spec = {text, box [x,y,w,h] normalised, color, font}.
+    upto = how many letters are showing (type-on); spaces don't count."""
+    font_p = font_file(spec.get("font", "poppins:700"))
+    text = spec["text"]
+    if upto is not None:
+        shown, n = "", 0
+        for ch in text:
+            if ch.isalnum(): n += 1
+            if n > upto: break
+            shown += ch
+        text_draw = shown
+    else:
+        text_draw = text
+    x, y, w, h = spec["box"]
+    probe = ImageDraw.Draw(Image.new("L", (1, 1)))
+    size = max(12, int(h * H * 1.15))
+    while size > 12 and probe.textlength(text, font=ImageFont.truetype(font_p, size)) > max(w * W * 1.05, 0.2 * W): size -= 2
+    font = ImageFont.truetype(font_p, size)
+    full = probe.textlength(text, font=font)
+    x0 = (x + w / 2) * W - full / 2                      # laid out for the whole text, so letters don't shift as they type on
+    y0 = (y + h / 2) * H - size * 0.62
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    m = Image.new("L", (W, H), 0); ImageDraw.Draw(m).text((x0, y0), text_draw, font=font, fill=255)
+    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0)); sh.putalpha(m.point(lambda v: int(v * 0.5)).filter(ImageFilter.GaussianBlur(5)))
+    im = Image.alpha_composite(im, sh.transform((W, H), Image.AFFINE, (1, 0, 0, 0, 1, -3)))
+    col = Image.new("RGBA", (W, H), hexrgb(spec.get("color", "#FFFFFF")) + (255,)); col.putalpha(m)
+    return Image.alpha_composite(im, col)
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--line1", default=""); ap.add_argument("--line2", default="")

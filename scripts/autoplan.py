@@ -58,11 +58,82 @@ def fit(seg, slot_sec, base_speed):
             return round(start, 2), sp
     return None
 
+def start_time(plan, shots, k):
+    from common import beat_time
+    return beat_time(plan, sum(float(x["beats"]) for x in shots[:k] if x.get("keep", True)))
+
+def best_lettering(pool, work):
+    """The footage window with the biggest readable lettering (a sign, a menu board): for a text reveal.
+    -> (segment, {"time", "lines"}) or None. OCR results are cached in WORK/analysis/text_*.json."""
+    import hashlib, subprocess, ocr
+    from common import probe, canvas_filter
+    if not ocr.AVAILABLE: return None
+    import numpy as np
+    best, infos = None, {}
+    for s in pool:
+        if s.get("photo"): continue
+        t = round((s["start"] + s["end"]) / 2, 2)
+        key = hashlib.md5(f"{s['file']}|{t}".encode()).hexdigest()[:12]
+        cp = os.path.join(work, "analysis", f"text_{key}.json")
+        if os.path.exists(cp): found = load(cp)
+        else:
+            info = infos.setdefault(s["file"], probe(s["file"]))
+            w, h = 720, 1280
+            r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{t:.3f}", "-i", s["file"], "-frames:v", "1",
+                                "-vf", canvas_filter(info, w, h), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True)
+            found = ocr.ocr(np.frombuffer(r.stdout, np.uint8).reshape(h, w, 3), min_h=0.02) if len(r.stdout) == w * h * 3 else []
+            save(found, cp)
+        found = [o for o in found if len(ocr.letters(o["text"])) >= 3 and o["conf"] >= 0.5]
+        if not found: continue
+        main = max(found, key=lambda o: o["box"][2] * o["box"][3])
+        lines = [main] + [o for o in found if o is not main and main["box"][1] + main["box"][3] - 0.01 <= o["box"][1]
+                          <= main["box"][1] + main["box"][3] + 2.5 * main["box"][3]][:1]
+        score = main["box"][2] * main["box"][3] * (0.5 + 0.5 * s["score"])
+        if not best or score > best[0]:
+            best = (score, s, dict(time=t, lines=[dict(text=o["text"], box=o["box"]) for o in lines]))
+    return (best[1], best[2]) if best else None
+
+def copy_style(shot, rshots, i, sign, seg, slot_sec, beat):
+    """Copy reference shot i's style onto plan shot: camera move, look, the transition into the next shot,
+    and every effect with its timing relative to the shot's start (the clocks are the same)."""
+    rs = rshots[i]
+    shot["look"] = "reference"
+    mv = rs.get("motion", "static")
+    steady = seg.get("photo") or seg.get("stability", 1) >= 0.7      # footage that moves already keeps its own move
+    shot["motion"] = mv if (steady or mv == "static") else "static"
+    if shot["motion"] != "static": shot["motion_amount"] = rs.get("motion_amount") or 0.04
+    nxt = rshots[i + 1] if i + 1 < len(rshots) else None
+    shot["transition"] = (nxt or {}).get("transition_in", "cut")
+    if nxt and nxt.get("tdur_in"): shot["tdur"] = nxt["tdur_in"]
+    eff, t0 = [], rs["start"]
+    for e in rs.get("effects") or []:
+        if e["type"] == "text-reveal":
+            ev = dict(type="text-reveal", ticks=[round(t - t0, 3) for t in e["ticks"]],
+                      dark_from=round(e["dark_from"] - t0, 3) if e.get("dark_from") is not None else 0.0, box=e["box"])
+            if sign:
+                ev.update(src=shot["file"], time=sign[1]["time"], lines=sign[1]["lines"])
+                shot["label"] = f"Sign lights up: {sign[1]['lines'][0]['text']}"
+            eff.append(ev)
+        elif e["type"] == "panels":
+            eff.append(dict(type="panels", orientation=e["orientation"], boxes=e["boxes"],
+                            ticks=[round(t - t0, 3) for t in e["ticks"]], black_from=round(e["black_from"] - t0, 3),
+                            fill=round(e["fill"] - t0, 3)))
+        elif e["type"] in ("punch-in", "punch-out", "tone"):
+            eff.append({k: v for k, v in dict(e, t=round(e["t"] - t0, 3)).items()})
+    if rs.get("match_cut") and (rs["match_cut"].get("tone") or abs(rs["match_cut"]["zoom"] - 1) > 0.04):
+        eff.append(dict(type="match-tone", tone=rs["match_cut"].get("tone"), zoom=rs["match_cut"]["zoom"]))
+    if eff:
+        shot["effect"] = eff
+        shot["info"] = (shot.get("info", "") + " · copies: " + ", ".join(sorted({e["type"] for e in eff}))).strip(" ·")
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--work", required=True); ap.add_argument("--profile"); ap.add_argument("--preset")
     ap.add_argument("--project", default="Reel"); ap.add_argument("--line1"); ap.add_argument("--line2")
     ap.add_argument("--duration", type=float); ap.add_argument("--out")
+    ap.add_argument("--style", choices=["reference", "brand"],
+                    help="reference (default with a reference reel): copy its timing, transitions, moves, look, effects "
+                         "and text exactly; brand: the profile's look, motion, transitions and title")
     a = ap.parse_args()
     prof = load(a.profile) if a.profile else {}
     pname = a.preset or prof.get("default_preset", "")
@@ -73,10 +144,24 @@ def main():
     duration = a.duration or prof.get("duration", 15)
 
     bt = ref.get("beat_times") or []
-    b0 = bt[0] if bt else 0.0
     beat = ref.get("beat") or 0.6
-    rel = [round(t - b0, 3) for t in bt]          # reel time 0 = the song's first beat (music starts at b0)
+    rshots = ref.get("shots") or []
+    style = a.style or ("reference" if len(rshots) >= 2 else "brand")
+    if style == "reference" and rshots:
+        # the reel's clock IS the reference's clock: the song plays from 0 as it does there, and every cut,
+        # effect and text lands on the very same frame (so on the same beat, half beat or tick)
+        b0 = 0.0
+        rel = ([0.0] if bt and bt[0] > 0.02 else []) + [round(t, 3) for t in bt]
+    else:
+        b0 = bt[0] if bt else 0.0
+        rel = [round(t - b0, 3) for t in bt]      # reel time 0 = the song's first beat (music starts at b0)
     slots = make_slots(ref, prof, pre, duration)
+    if style == "reference" and rshots:
+        import numpy as np
+        gx = np.arange(len(rel))
+        def gpos(t): return float(np.interp(t, rel, gx)) if t <= rel[-1] else len(rel) - 1 + (t - rel[-1]) / beat
+        ends = [s["start"] for s in rshots[1:]] + [ref.get("duration") or rshots[-1]["end"]]
+        for sl, rs, e in zip(slots, rshots, ends): sl["beats"] = round(gpos(e) - gpos(rs["start"]), 4)
     # each drop goes to the shot playing when it hits (or one starting right on it): that shot gets the
     # strongest footage, and the cut into it the drop transition
     starts = [sum(x["beats"] for x in slots[:i]) for i in range(len(slots))]
@@ -86,6 +171,12 @@ def main():
         if hit: drop_slots.add(hit[-1])
 
     pool = [s for s in segs if not s.get("reject") and not s.get("dup_of")]
+    forced = {}
+    if style == "reference":
+        for k, rs in enumerate(rshots[:len(slots)]):
+            if any(e["type"] == "text-reveal" for e in rs.get("effects") or []):
+                sign = best_lettering(pool, a.work)
+                if sign: forced[k] = sign
     used_scene, used_clip, shots = set(), {}, []
     b = 0.0
     for i, sl in enumerate(slots):
@@ -93,9 +184,13 @@ def main():
         b += sl["beats"]
         on_drop = i in drop_slots
         best, best_v = None, -9
-        for s in pool:
-            if (s["clip"], s["scene"]) in used_scene: continue
-            f = fit(s, slot_sec, float(pre.get("speed", 1)))
+        cands = [forced[i][0]] if i in forced else pool
+        # copying a reference with more shots than the footage has scenes: reuse scenes (other windows first)
+        reuse = style == "reference" and all((s["clip"], s["scene"]) in used_scene for s in pool)
+        for s in cands:
+            if (s["clip"], s["scene"]) in used_scene and i not in forced and not reuse: continue
+            if reuse and any(x["file"] == s["file"] and abs(float(x["in"]) - s["start"]) < 0.5 for x in shots): continue
+            f = fit(s, slot_sec, float(pre.get("speed", 1))) if i not in forced else (forced[i][1]["time"], 1)
             if not f: continue
             v = 0.55 * s["score"]
             if sl["category"]: v += 0.45 * (s.get("probs") or {}).get(sl["category"], 0)
@@ -113,8 +208,18 @@ def main():
                           transition=pre.get("transition", prof.get("transition", "cut")), audio=audio, keep=True,
                           info=f"{cat} · quality {best['score']:.2f}" + (" · on the drop" if on_drop else ""),
                           _drop=on_drop))
-    for i, s in enumerate(shots):              # the cut INTO a drop gets the drop transition
-        if s.pop("_drop") and i > 0: shots[i - 1]["transition"] = prof.get("drop_transition", "flash")
+        if style == "reference" and i < len(rshots):
+            copy_style(shots[-1], rshots, i, forced.get(i), best, slot_sec, beat)
+    for i, s in enumerate(shots):              # the cut INTO a drop gets the drop transition (brand style only)
+        if s.pop("_drop") and i > 0 and style == "brand": shots[i - 1]["transition"] = prof.get("drop_transition", "flash")
+    if style == "reference":
+        # a match cut (same place, new look or zoom) continues the previous shot's footage
+        for i, rs in enumerate(rshots[1:len(shots)], 1):
+            if rs.get("match_cut") and i not in forced:
+                p = shots[i - 1]
+                shots[i]["file"] = p["file"]
+                shots[i]["in"] = round(float(p["in"]) + p["beats"] * beat * float(p.get("speed", 1)), 2)
+                shots[i]["label"] = p["label"] + " (continues)"
     if shots: shots[-1]["transition"] = "cut"
     # spares: the best unused shot of each scene, so the storyboard can swap them in
     spare, seen = [], set()
@@ -137,6 +242,27 @@ def main():
                 shots=shots)
     if rel: plan["beat_times"] = rel
     if ref.get("audio"): plan["music"] = dict(file=ref["audio"], start=round(b0, 3))
+    plan["style"] = style
+    if style == "reference":
+        plan["reference_look"] = ref.get("grade") or {}
+        plan["look_strength"] = 0.7
+        # on-screen text exactly as the reference has it (place, size, colour, timing, animation); the words
+        # are the reference's until replaced with the user's own (Claude does that in the brief, step 3)
+        line = [x for x in (a.line1, a.line2) if x]
+        plan["texts"] = []
+        for k, t in enumerate(ref.get("texts") or []):
+            plan["texts"].append(dict(t, text=line[k] if k < len(line) else t["text"], replace=k >= len(line)))
+        for k, sh in enumerate(shots):
+            for e in sh.get("effect") or []:
+                if e["type"] == "text-reveal" and not e.get("src"):           # no lettering in the footage
+                    t0 = start_time(plan, shots, k)
+                    plan["texts"].append(dict(text=(a.line1 or prof.get("title", {}).get("line1") or "BRAND"), box=e["box"],
+                                              start=round(t0, 3), end=round(t0 + 2.5, 3), anim="type-on",
+                                              ticks=[round(t0 + x, 3) for x in e["ticks"]], color="#FFFFFF", replace=not a.line1))
+            sh["effect"] = [e for e in sh.get("effect") or [] if not (e["type"] == "text-reveal" and not e.get("src"))]
+            if not sh["effect"]: sh.pop("effect")
+        if not plan["texts"]: plan.pop("texts")
+        if not (a.line1 or a.line2): plan["title"] = dict(line1="", line2="", pos=t.get("pos", "top"))
     out = a.out or os.path.join(a.work, "plan.json")
     save(plan, out)
     kept = [s for s in shots if s["keep"]]

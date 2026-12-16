@@ -9,12 +9,14 @@ usage: storyboard.py plan.json --work WORK --out storyboard.html
 """
 import argparse, base64, hashlib, json, os, sys
 sys.path.insert(0, os.path.dirname(__file__))
-from common import probe, canvas_filter, look_filter, dims, brand, load, run, HWDEC
+from common import probe, canvas_filter, look_filter, source_stats, dims, brand, load, run, HWDEC
 
 def b64(p): return "data:image/jpeg;base64," + base64.b64encode(open(p, "rb").read()).decode()
 
 def thumb(s, info, beat, work, w, h, name, plan):
-    look = look_filter(s.get("look", "calm"), plan)
+    lk = s.get("look", "calm")
+    look = look_filter(lk, plan, source_stats(s["file"], float(s.get("in", 0)), info, float(s.get("fx", .5)), float(s.get("fy", .5)))
+                       if lk == "reference" else None)
     if info["photo"]: t = 0
     else:
         t = float(s.get("in", 0)) + float(s.get("beats", 1)) * beat * float(s.get("speed", 1)) / 2
@@ -153,7 +155,7 @@ label.f{display:block;font-size:14px;font-weight:600}
 <script>
 {
 const P=__DATA__, KEY='reelgen:__HASH__';
-const B={beats:[0.5,1,1.5,2,2.5,3,3.5,4,6,8],speed:[0.5,0.6,0.75,0.8,1,1.25,1.5,2],motion:['push-in','push-out','static','pan-left','pan-right'],look:['calm','natural','warm','cool','bw'].concat(__LUT__?['brand']:[]),transition:['cut','dissolve','flash','dip','slide-left','slide-right','zoom','blur'],audio:['mute','original']};
+const B={beats:[0.25,0.5,0.75,1,1.25,1.5,2,2.5,3,3.5,4,6,8],speed:[0.5,0.6,0.75,0.8,1,1.25,1.5,2],motion:['push-in','push-out','static','pan-left','pan-right'],look:['reference','calm','natural','warm','cool','bw'].concat(__LUT__?['brand']:[]),transition:['cut','dissolve','flash','dip','zoom-blur','slide-left','slide-right','zoom','blur'],audio:['mute','original']};
 const $=id=>document.getElementById(id);
 const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clone=o=>JSON.parse(JSON.stringify(o));
@@ -177,7 +179,7 @@ function render(){
     '<label class="f" style="font-size:12px">Note<input type="text" data-f="note" data-i="'+i+'" value="'+esc(s.note)+'" placeholder="e.g. start later, crop left"></label></article>'}).join('');
   $('json').textContent=exportText();
 }
-function exportText(){const o=clone(S);o.shots=o.shots.map(s=>{const r={};for(const k of ['id','label','file','in','beats','speed','motion','look','transition','audio','keep','note','info','fx','fy','tdur'])if(s[k]!==undefined&&s[k]!=='')r[k]=s[k];return r});return JSON.stringify(o,null,1)}
+function exportText(){const o=clone(S);o.shots=o.shots.map(s=>{const r={};for(const k of ['id','label','file','in','beats','speed','motion','motion_amount','look','transition','audio','keep','note','info','fx','fy','tdur','effect'])if(s[k]!==undefined&&s[k]!=='')r[k]=s[k];return r});return JSON.stringify(o,null,1)}
 function setTitle(){$('l1').value=S.title.line1||'';$('l2').value=S.title.line2||'';$('pos').value=S.title.pos||'top';$('beat').value=S.beat||0.857}
 $('grid').addEventListener('click',e=>{const b=e.target.closest('button[data-act]');if(!b)return;const i=+b.dataset.i,a=b.dataset.act;
   if(a==='keep')S.shots[i].keep=!S.shots[i].keep;

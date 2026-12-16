@@ -33,7 +33,8 @@ def main():
     os.makedirs(a.work, exist_ok=True)
     ref = os.path.join(a.work, "reference.json")
     if a.reference:
-        if not (os.path.exists(ref) and load(ref).get("source") == a.reference):
+        old = load(ref) if os.path.exists(ref) else {}
+        if not (old.get("source") == a.reference and old.get("version", 1) >= 2):     # v2 = with the style analysis
             step("reference.py", a.reference, "--work", a.work, "--profile", a.profile,
                  *(["--cookies-from-browser", a.cookies] if a.cookies else []))
         else: print("== reference.py: reusing", ref)
