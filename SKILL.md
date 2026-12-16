@@ -47,6 +47,23 @@ Takes about 1–3 minutes (most of it the first look at the footage).
 ### 3. Check the draft before showing it
 **First, the reference inventory.** Read `WORK/reference_strips.jpg` row by row next to the printed list, and write down every effect you can see: text appearing or lighting up, slabs/panels, flashes, zoom-blurs, punch-ins, speed changes, colour changes, overlay text, anything else. Every one must be in `reference.json` and in the plan (each shot's `effect` list, `transition`, `motion`, `texts`). If the strip shows something the list doesn't: say so, add it to the plan by hand with the reference's timing (seconds from the shot's start), and if it is a new kind of effect, add a detector for it to `style.py` so the next reference gets it automatically. Then render the reel and lay it next to the reference (`style.strips(...)` on both files with the reference's shots) to check that each effect happens on the same frame.
 
+**Then the story, before any shot is picked.** A reel of a process must follow the process: the bag is shown
+before it's opened, the beans are ground before they're brewed, the glass gets ice before the coffee goes in,
+the topping comes last, the finished drink is the last shot. Run `$PY scripts/story.py sheet --work WORK` and
+read every `WORK/story/timeline_N.jpg` (each clip in filming order, a frame a second, with the time it was
+filmed). Write `WORK/story.json` (format in `story.py`): one step per action, in logical order, each with the
+clip and the seconds where the action starts and where it is complete. Filming order is the first guide, but
+logic wins over it (a retake, a shot grabbed later): a step that goes against filming order needs `why_order`.
+Leave out what breaks the story (a second, different drink; a finished drink followed by an empty glass;
+near-identical shots; clips under 2 s with no action) and say why in `notes`. The last step is the `payoff`.
+`$PY scripts/story.py check --work WORK` must pass, then re-run `autoplan.py`: it fills the reference's shots
+in story order, gives long actions the long shots, keeps every action whole (slowed, or up to 1.5× faster;
+if still too long the start is cut and the completion kept), and puts an effect on a shot only where it fits.
+
+After rendering, `$PY scripts/story.py verify --work WORK --video <reel>.mp4` and read `WORK/story/final_N.jpg`:
+each shot must show its step with the action complete, nothing may be used before it exists or appear undone
+after it's done, and the last shot is the payoff. Fix story.json and re-plan until it reads right.
+
 Then the footage. The labels are a model's guesses, so look before you publish: the contact sheets in `WORK/sheets/` and the plan printout. Fix in `WORK/plan.json`:
 - a shot in the wrong step (e.g. a juice glass labelled "packaging"): swap in a better window or a spare;
 - the hook must be the strongest image; the last shot the payoff (finished drink) that loops back;
@@ -92,9 +109,10 @@ history `~/reels/weekly/history.json`: `{"references": [links used], "clips": {"
    liked that fits. Run `reference.py` on it first; fewer than 4 shots or no beat → take the next.
    Chrome unreachable → use the newest report in `reel-scout/reports/` and say so in the email.
 3. **Make the reel in that reference's style and check it**: steps 2, 3 and 6 above with `--style reference`
-   (copy the reference exactly first): read `reference_strips.jpg` against the effect list, fix the plan and
-   footage choices, render, assemble with `--check` and read `check.jpg` (fix and re-render if broken), and make
-   the `--music` preview too. Files `<Project>_<date>.mp4` and `<Project>_<date>_preview_with_song.mp4`.
+   (copy the reference exactly first): read `reference_strips.jpg` against the effect list; **write the story
+   (story.py sheet → story.json → story.py check) and re-plan from it**; check the footage choices, render, assemble with `--check` and read `check.jpg` (fix and re-render if broken), and make
+   the `--music` preview too. Then `story.py verify` and read the sheets: if any shot is out of order,
+   incomplete or not what its step says, fix story.json, re-plan, re-render. Don't upload a reel that fails it. Files `<Project>_<date>.mp4` and `<Project>_<date>_preview_with_song.mp4`.
 4. **Upload the reel and the preview with the song**, the original files, never re-encoded smaller, to the
    subfolder `Finished reels` inside the same Drive folder (the footage download skips it, so reels never come
    back as raw clips): `rclone copy <file> "gdrive:Finished reels" --drive-root-folder-id <drive_folder_id>`
@@ -134,4 +152,7 @@ Then update history.json, and commit the scout report to main and push.
   when the same words stay on the same line through a cut; then it's copied as overlay text, not put on a
   sign in the footage (the first auto run lit up a PHILIPS logo instead of typing "Coffee Of The Day").
   Caption colour is read from the pixels that stay still while the picture behind them changes.
+- The first auto run ordered shots by guessed category (packaging, grinding, pouring...) and by which clip suited
+  an effect: the finale opened the reel, a bag was shown, ground, then opened, an empty glass came after a
+  finished drink, and actions were cut mid-way. Now the story (story.py) decides the order and keeps actions whole.
 - A text reveal needs the lettering lifted off the wall: the wall is the dominant colour around it, fitted as a smooth surface; overlapping text boxes give the letters to the smaller (inner) box.

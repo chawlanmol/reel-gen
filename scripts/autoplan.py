@@ -126,11 +126,68 @@ def copy_style(shot, rshots, i, sign, seg, slot_sec, beat):
         shot["effect"] = eff
         shot["info"] = (shot.get("info", "") + " · copies: " + ", ".join(sorted({e["type"] for e in eff}))).strip(" ·")
 
+def story_plan(steps, slot_secs, segs, beat):
+    """Story order wins: fill the slots in order with the steps of WORK/story.json. Each step gets one or more
+    consecutive slots (a long action continues over several; the split is chosen so long actions get long
+    shots), so that its whole action, from its start to the moment it's complete, plays: slowed (pours look
+    good slow) or sped up to 1.5x at most; when even that's too long the start is cut and the END is kept.
+    -> [(step, slot index, file, in, speed, part)] or exits with the reason."""
+    steps = [dict(s) for s in steps]
+    n, M = len(steps), len(slot_secs)
+    while n > M:                                    # more steps than shots: drop optional steps, latest first
+        opt = [i for i, s in enumerate(steps) if s.get("optional")]
+        if not opt: sys.exit(f"story has {n} required steps but the reference only {M} shots: mark some optional")
+        steps.pop(opt[-1]); n -= 1
+    span = [0.0 if s["_photo"] else float(s["out"]) - float(s["in"]) for s in steps]
+    import math
+    def cost(j, T):          # how badly step j's action fits T seconds of shots
+        if steps[j]["_photo"]: return 0.3 * max(0.0, T - 2.5)
+        r = span[j] / max(0.05, T)
+        if r > 1.5: return 1.0 + 3 * math.log(r / 1.5)            # even at 1.5x the start must be cut
+        if r > 1.0: return 0.6 * math.log(r)                       # sped up a little
+        if r >= 0.6: return 0.4 * math.log(1 / r)                  # slowed a little (lovely on a pour)
+        return 0.5 + 2 * math.log(0.6 / r)                         # would have to hold or repeat
+    # split the shots into consecutive groups, one per step, at the lowest total cost (steps keep their order)
+    pre_ = [0.0]
+    for x in slot_secs: pre_.append(pre_[-1] + x)
+    INF = float("inf")
+    best = [[INF] * (M + 1) for _ in range(n + 1)]; cut = [[0] * (M + 1) for _ in range(n + 1)]
+    best[0][0] = 0.0
+    for j in range(1, n + 1):
+        for e in range(j, M - (n - j) + 1):
+            for b_ in range(j - 1, e):
+                if best[j - 1][b_] == INF: continue
+                v = best[j - 1][b_] + cost(j - 1, pre_[e] - pre_[b_])
+                if v < best[j][e]: best[j][e], cut[j][e] = v, b_
+    groups, e = [], M
+    for j in range(n, 0, -1):
+        b_ = cut[j][e]; groups.append(list(range(b_, e))); e = b_
+    groups.reverse()
+    def alloc(): return groups
+    out = []
+    for j, idx in enumerate(alloc()):
+        s, T = steps[j], sum(slot_secs[i] for i in idx)
+        if s["_photo"]:
+            for part, i in enumerate(idx): out.append((s, i, s["_file"], 0.0, 1, part))
+            continue
+        dur, a0, a1 = s["_duration"], float(s["in"]), float(s["out"])
+        r = (a1 - a0) / T
+        sp = next((x for x in SPEEDS if x >= r - 1e-6 and x <= 1.5), 1.5)
+        need = T * sp
+        if need >= a1 - a0: start = a0 - (need - (a1 - a0)) / 2       # room to spare: a little lead-in and hold
+        else: start = a1 - need                                         # too long even at 2x: keep the completion
+        start = max(0.0, min(start, dur - need))
+        t = start
+        for part, i in enumerate(idx):
+            out.append((s, i, s["_file"], round(t, 2), sp, part)); t += slot_secs[i] * sp
+    return out
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--work", required=True); ap.add_argument("--profile"); ap.add_argument("--preset")
     ap.add_argument("--project", default="Reel"); ap.add_argument("--line1"); ap.add_argument("--line2")
     ap.add_argument("--duration", type=float); ap.add_argument("--out")
+    ap.add_argument("--story", help="WORK/story.json (story.py): the steps in a logical order; shots follow it")
     ap.add_argument("--style", choices=["reference", "brand"],
                     help="reference (default with a reference reel): copy its timing, transitions, moves, look, effects "
                          "and text exactly; brand: the profile's look, motion, transitions and title")
@@ -178,8 +235,22 @@ def main():
                 sign = best_lettering(pool, a.work)
                 if sign: forced[k] = sign
     used_scene, used_clip, shots = set(), {}, []
+    story = None
+    sp_ = a.story or os.path.join(a.work, "story.json")
+    if a.story or (os.path.exists(sp_) and style == "reference"):
+        import story as ST
+        st = load(sp_)
+        for x in st["steps"]:
+            c = ST.resolve(a.work, x["file"])
+            if not c: sys.exit(f"story.json: no clip {x['file']!r} (run story.py sheet first)")
+            x["_file"], x["_photo"], x["_duration"] = c["path"], c["photo"], c["duration"]
+            if c["photo"]:          # photos are planned by their JPG (the canvas filter can't read HEIC)
+                x["_file"] = next((g["file"] for g in segs if os.path.splitext(os.path.basename(g["file"]))[0]
+                                   == os.path.splitext(c["name"])[0]), c["path"])
+        story = story_plan(st["steps"], [sl["beats"] * beat for sl in slots], segs, beat)
+        forced = {}
     b = 0.0
-    for i, sl in enumerate(slots):
+    for i, sl in enumerate(slots if story is None else []):
         slot_sec = sl["beats"] * beat
         b += sl["beats"]
         on_drop = i in drop_slots
@@ -210,12 +281,29 @@ def main():
                           _drop=on_drop))
         if style == "reference" and i < len(rshots):
             copy_style(shots[-1], rshots, i, forced.get(i), best, slot_sec, beat)
+    if story is not None:
+        for stp, i, f, t_in, sp, part in story:
+            seg = min((g for g in segs if g["file"] == f), key=lambda g: abs(g["start"] - t_in), default={})
+            cat = seg.get("category", "")
+            used_scene.update((g["clip"], g["scene"]) for g in segs if g["file"] == f)
+            audio = "original" if pre.get("audio") == "original" and cat in (pre.get("asmr") or []) else "mute"
+            shots.append(dict(id=f"s{i + 1}", label=stp["what"] + (" (continues)" if part else ""), step=stp["what"], file=f,
+                              **{"in": t_in}, beats=slots[i]["beats"], speed=sp, motion="static", look=prof.get("look", "calm"),
+                              transition="cut", audio=audio, keep=True, info=f"story step · {sp:g}x", _drop=i in drop_slots))
+            if style == "reference" and i < len(rshots):
+                sign = None
+                if any(e["type"] == "text-reveal" for e in rshots[i].get("effects") or []):
+                    win = [g for g in pool if g["file"] == f and g["start"] < t_in + slots[i]["beats"] * beat * sp and g["end"] > t_in]
+                    sign = best_lettering(win, a.work) if win else None
+                    if sign: shots[-1]["in"] = sign[1]["time"]
+                copy_style(shots[-1], rshots, i, sign, seg or {"stability": 1}, slots[i]["beats"] * beat, beat)
+                if not sign: shots[-1]["label"] = stp["what"] + (" (continues)" if part else "")
     for i, s in enumerate(shots):              # the cut INTO a drop gets the drop transition (brand style only)
         if s.pop("_drop") and i > 0 and style == "brand": shots[i - 1]["transition"] = prof.get("drop_transition", "flash")
     if style == "reference":
         # a match cut (same place, new look or zoom) continues the previous shot's footage
         for i, rs in enumerate(rshots[1:len(shots)], 1):
-            if rs.get("match_cut") and i not in forced:
+            if rs.get("match_cut") and i not in forced and story is None:
                 p = shots[i - 1]
                 shots[i]["file"] = p["file"]
                 shots[i]["in"] = round(float(p["in"]) + p["beats"] * beat * float(p.get("speed", 1)), 2)
