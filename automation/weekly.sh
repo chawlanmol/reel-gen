@@ -22,7 +22,7 @@ echo "=== $(date) weekly reel, work folder ~/reels/weekly/$RUN"
 FID=$(/usr/bin/python3 -c "import json;print(json.load(open('$REPO/automation/weekly.json'))['drive_folder_id'])")
 if [[ -n "$FID" ]] && command -v rclone >/dev/null; then
   rclone copy gdrive: "$BASE/footage" --drive-root-folder-id "$FID" --drive-shared-with-me=false \
-    --exclude "Finished reels/**" --include "*.{mov,MOV,mp4,MP4,m4v,heic,HEIC,jpg,JPG,jpeg,png}" --transfers 4 || echo "rclone failed"
+    --filter "- Finished reels/**" --filter "+ *.{mov,MOV,mp4,MP4,m4v,heic,HEIC,jpg,JPG,jpeg,png}" --filter "- *" --transfers 4 || echo "rclone failed"
 fi
 
 # 2. Chrome must be open (logged in to Instagram) for the scout
