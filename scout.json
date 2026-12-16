@@ -1,7 +1,19 @@
 {
- "about": "Weekly reference-reel scout for @hot.andbitter. Hashtags are searched with the official Instagram Graph API (max 30 different hashtags per 7 days per account).",
- "hashtags": ["bangalorecafes", "blrcafes", "bangalorefood", "cafesofbangalore",
-              "coffeeasmr", "latteart", "homecafe", "coffeereels", "coffeelover", "icedcoffee"],
+ "about": "Weekly trending coffee reels (ASMR, cafe, coffee) for @hot.andbitter, from each hashtag's Top posts via the official Instagram Graph API (max 30 different hashtags per 7 days).",
+ "hashtags": [
+  "coffeeasmr",
+  "coffeereels",
+  "latteart",
+  "baristalife",
+  "specialtycoffee",
+  "icedcoffee",
+  "homecafe",
+  "cafevibes",
+  "bangalorecafes",
+  "blrcafes",
+  "cafesofbangalore",
+  "coffeelover"
+ ],
  "days": 7,
  "min_seconds": 6,
  "max_seconds": 40,
