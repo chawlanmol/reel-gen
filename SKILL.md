@@ -95,8 +95,11 @@ history `~/reels/weekly/history.json`: `{"references": [links used], "clips": {"
    (copy the reference exactly first): read `reference_strips.jpg` against the effect list, fix the plan and
    footage choices, render, assemble with `--check` and read `check.jpg` (fix and re-render if broken), and make
    the `--music` preview too. Files `<Project>_<date>.mp4` and `<Project>_<date>_preview_with_song.mp4`.
-4. **Upload the reel and the preview with the song** to the subfolder `Finished reels` inside the same Drive
-   folder (create it if missing; the footage download skips it so reels never come back as raw clips).
+4. **Upload the reel and the preview with the song**, the original files, never re-encoded smaller, to the
+   subfolder `Finished reels` inside the same Drive folder (the footage download skips it, so reels never come
+   back as raw clips): `rclone copy <file> "gdrive:Finished reels" --drive-root-folder-id <drive_folder_id>`
+   (rclone creates the subfolder; it needs the `gdrive` remote with full `drive` scope). If rclone can't write,
+   upload through Chrome at drive.google.com, still the original file.
 5. **Email both recipients** (Gmail), subject `Sunday reel - <date>`, plain text: what the reel is in 1–2 lines,
    the two Drive links, the reference reel and its account, the effects copied, how to post it (open the
    reference reel, tap the audio name, Use audio, pick this video, song start 0), and the week's top 5 trending
@@ -127,4 +130,8 @@ Then update history.json, and commit the scout report to main and push.
 - Effects step on the reference's own picture timing, not on detected sound onsets: the song plays from the same point, so copying the frames copies the sync.
 - A sign going dark or a tone change is not a cut: cuts need the picture's structure to change, not just its light (`style.same_structure`, `style.relate`).
 - Slabs often sit over the same scene darkened almost to black, not pure black, and night skies are dark too: slabs are bright bands with straight long sides whose short ends stop inside the frame.
+- A caption typed on over the picture also "grows" letter by letter, like a sign lighting up. It's a caption
+  when the same words stay on the same line through a cut; then it's copied as overlay text, not put on a
+  sign in the footage (the first auto run lit up a PHILIPS logo instead of typing "Coffee Of The Day").
+  Caption colour is read from the pixels that stay still while the picture behind them changes.
 - A text reveal needs the lettering lifted off the wall: the wall is the dominant colour around it, fitted as a smooth surface; overlapping text boxes give the letters to the smaller (inner) box.
