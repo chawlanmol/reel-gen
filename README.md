@@ -56,3 +56,7 @@ Or run it yourself:
 ## License
 
 MIT. See `LICENSE`.
+
+## reel-scout
+
+`reel-scout/` is a companion skill that finds the week's trending coffee ASMR and cafe reels on Instagram and emails direct links to use as references here. See `reel-scout/SKILL.md`.

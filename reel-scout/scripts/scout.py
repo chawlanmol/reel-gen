@@ -10,7 +10,8 @@
 
 Needs IG_ACCESS_TOKEN and IG_USER_ID (the Instagram Business/Creator account id) in the environment.
 
-usage: scout.py [--config scout.json] [--out reports] [--work /tmp/scout]
+usage: scout.py [--config reel-scout/scout.json] [--out reel-scout/reports] [--work /tmp/reel-scout]
+reference.py comes from the reel-gen scripts next to this folder.
 """
 import argparse, datetime as dt, json, os, subprocess, sys, urllib.parse, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -53,7 +54,7 @@ def analyse(m, work):
         urllib.request.urlretrieve(m["media_url"], f)
     except Exception as e:
         print("  download failed:", e); return None
-    r = subprocess.run([sys.executable, os.path.join(HERE, "reference.py"), f, "--work", d], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "..", "scripts", "reference.py"), f, "--work", d], capture_output=True, text=True)
     p = os.path.join(d, "reference.json")
     if r.returncode or not os.path.exists(p):
         print("  analysis failed:", r.stderr[-300:]); return None

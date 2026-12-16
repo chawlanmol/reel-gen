@@ -1,6 +1,6 @@
 # Instagram API access for the weekly scout
 
-The scout (`scripts/scout.py`) uses Instagram's official Graph API: hashtag search, top posts, and a
+The scout (`reel-scout/scripts/scout.py`) uses Instagram's official Graph API: hashtag search, top posts, and a
 direct video link to analyse each reel. It needs two values: `IG_ACCESS_TOKEN` and `IG_USER_ID`.
 One-time setup, about 30 minutes:
 
@@ -19,7 +19,7 @@ One-time setup, about 30 minutes:
    `IG_ACCESS_TOKEN`. (A long-lived user token also works but expires after 60 days.)
 6. **Account id**: `GET /PAGE_ID?fields=instagram_business_account` → its `id` is `IG_USER_ID`.
 
-Limits: 30 different hashtags per 7 days per account (scout.json stays under that); no view counts
+Limits: 30 different hashtags per 7 days per account (reel-scout/scout.json stays under that); no view counts
 for other people's posts (ranking uses likes and comments); no song names (the scout reads tempo and
 drops from the audio itself, and the weekly agent finds trending songs from public trend lists).
 Keep the token out of the repo and out of prompts: store it as an environment variable.
