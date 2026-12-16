@@ -87,7 +87,9 @@ def main():
                brand(plan).get("title")).save(png)
         k = len(shots)
         inputs += ["-loop", "1", "-framerate", str(FPS), "-i", png]
-        fc.append(f"[{vout}][{k}:v]overlay=0:0:shortest=1:format=auto,format=yuv420p[vt]")
+        # title.start (seconds): hold the title back, e.g. while an opening shot reveals the name itself
+        en = f":enable='gte(t,{float(title['start']):.3f})'" if float(title.get("start") or 0) > 0 else ""
+        fc.append(f"[{vout}][{k}:v]overlay=0:0:shortest=1:format=auto{en},format=yuv420p[vt]")
         vout = "vt"
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y"] + inputs
     maps = ["-map", f"[{vout}]"]
