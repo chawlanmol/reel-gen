@@ -15,6 +15,10 @@ A shot's "effect" list (plan.json) can hold:
         The whole shot in a new look (the second half of a "lights on" match cut).
   {"type": "zoom-blur-in" | "zoom-blur-out", "dur": 0.3}
         The zoom ramp of a zoom-blur transition, baked into the shot's head / tail.
+  {"type": "whip-left-out" | "whip-left-in" (and right/up/down), "dur": 0.25}
+        The two halves of a whip pan: slide plus directional motion blur, baked into the tail / head.
+  Cinematic effects (cine.py): light-leak, flare, shake, particles (snow/dust/bokeh), steam, and the
+  subject effects bg-blur, color-pop, text-behind (Apple Vision cut-out).
 
 post(path, effects, fps) rewrites a rendered shot clip with the frame effects above.
 """
@@ -23,21 +27,52 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(__file__))
 
 # ---------------- frame pipe ----------------
-def read_frames(path):
+# Frames are float32 RGB on a 0-255 scale. 4K clips are read and written as 16-bit RGB (rgb48), so grades,
+# zooms and glows never band; drafts use 8-bit. The clip is streamed a frame at a time (a 4K shot held whole
+# would need several GB).
+def _deep(path):
+    return path.endswith(".mov")
+
+def enc_args(path):
+    from common import quality
+    return quality({"quality": "4k" if _deep(path) else "draft"})["enc"]
+
+def iter_frames(path):
     from common import probe
     info = probe(path)
     w, h = info["width"], info["height"]
-    raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-                         capture_output=True).stdout
-    return np.frombuffer(raw, np.uint8).reshape(-1, h, w, 3).copy()
+    deep = _deep(path)
+    bpp = 6 if deep else 3
+    p = subprocess.Popen(["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-f", "rawvideo", "-pix_fmt",
+                          "rgb48le" if deep else "rgb24", "-"], stdout=subprocess.PIPE)
+    size = w * h * bpp
+    while True:
+        b = p.stdout.read(size)
+        if len(b) < size: break
+        a = np.frombuffer(b, "<u2" if deep else np.uint8).reshape(h, w, 3).astype(np.float32)
+        yield a / 257.0 if deep else a
+    p.stdout.close(); p.wait()
+
+class Writer:
+    def __init__(self, path, w, h, fps):
+        self.deep = _deep(path)
+        self.p = subprocess.Popen(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt",
+                                   "rgb48le" if self.deep else "rgb24", "-s", f"{w}x{h}", "-r", str(fps), "-i", "-"]
+                                  + enc_args(path) + ["-an", path], stdin=subprocess.PIPE)
+    def write(self, f):
+        if self.deep: self.p.stdin.write(np.ascontiguousarray(np.clip(f * 257.0, 0, 65535).astype("<u2")).tobytes())
+        else: self.p.stdin.write(np.ascontiguousarray(np.clip(f + 0.5, 0, 255).astype(np.uint8)).tobytes())
+    def close(self):
+        self.p.stdin.close(); return self.p.wait()
+
+def read_frames(path):
+    return np.stack([f for f in iter_frames(path)])
 
 def write_frames(frames, path, fps):
     h, w = frames.shape[1:3]
-    p = subprocess.Popen(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
-                          "-r", str(fps), "-i", "-", "-c:v", "libx264", "-crf", "14", "-preset", "medium", "-pix_fmt", "yuv420p",
-                          "-movflags", "+faststart", path], stdin=subprocess.PIPE)
-    for f in frames: p.stdin.write(np.ascontiguousarray(f).tobytes())
-    p.stdin.close(); p.wait()
+    wr = Writer(path, w, h, fps)
+    for f in frames: wr.write(np.asarray(f, np.float32))
+    wr.close()
 
 # ---------------- per-frame helpers ----------------
 def zoom(f, z, cx=0.5, cy=0.5):
@@ -52,38 +87,48 @@ def zoom_blur(f, strength):
     if strength <= 0.002: return f
     acc = np.zeros(f.shape, np.float32)
     n = 8
-    for k in range(n): acc += zoom(f, 1 + strength * k / (n - 1)).astype(np.float32)
-    return (acc / n).astype(np.uint8)
+    for k in range(n): acc += zoom(f, 1 + strength * k / (n - 1))
+    return acc / n
 
 def tone(f, t):
     """Apply a tone jump: brightness x, saturation x, warmth + (red up / blue down)."""
-    import cv2
     if not t: return f
-    x = f.astype(np.float32)
+    x = np.array(f, np.float32)
     x *= float(t.get("brightness", 1))
     s = float(t.get("saturation", 1))
     if abs(s - 1) > 1e-3:
         g = x.mean(axis=2, keepdims=True); x = g + (x - g) * s
     w = float(t.get("warmth", 0)) * 255 / 2
     x[..., 0] += w; x[..., 2] -= w
-    return np.clip(x, 0, 255).astype(np.uint8)
+    return np.clip(x, 0, 255)
 
 def lerp_box(b, t):
     x, y, w, h = b
     return [x * (1 - t), y * (1 - t), w + (1 - w) * t, h + (1 - h) * t]
 
+WHIPS = ("whip-left", "whip-right", "whip-up", "whip-down")
+SUBJECT = ("bg-blur", "color-pop", "text-behind")
+
 # ---------------- the frame pass ----------------
 def post(path, effects, fps):
-    """Apply the frame effects of one shot to its rendered clip, in place."""
+    """Apply the frame effects of one shot to its rendered clip, in place (streamed frame by frame)."""
+    import cine
+    from common import probe
     effects = [e for e in effects or [] if e.get("type") != "text-reveal"]
     if not effects: return
-    fr = read_frames(path)
-    n, H, W = fr.shape[:3]
-    out = fr.copy()
-    for i in range(n):
+    info = probe(path)
+    W, H = info["width"], info["height"]
+    n = int(round(info["duration"] * fps)) or 1
+    sub = [e for e in effects if e["type"] in SUBJECT]
+    subject = cine.Subject(sub, W, H) if sub else None
+    layers = [cine.Particles(e, W, H) if e["type"] == "particles" else cine.Steam(e, W, H)
+              for e in effects if e["type"] in ("particles", "steam")]
+    tmp = path[:-4] + "_fx" + path[-4:]
+    wr = Writer(tmp, W, H, fps)
+    for i, f in enumerate(iter_frames(path)):
         t = i / fps
-        f = fr[i]
-        z = 1.0; tj = {}
+        if subject: f = subject.apply(f, t)          # on the clean picture, before zooms and overlays
+        z = 1.0
         for e in effects:
             ty = e["type"]
             if ty == "match-tone":
@@ -94,12 +139,20 @@ def post(path, effects, fps):
         f = zoom(f, z)
         for e in effects:
             ty = e["type"]
-            if ty == "zoom-blur-out":
+            if ty == "shake":
+                f = cine.apply_shake(f, *cine.shake_offset(t, e))
+            elif ty == "zoom-blur-out":
                 d = float(e.get("dur", 0.3)); k = (t - (n / fps - d)) / d
                 if k > 0: f = zoom_blur(zoom(f, 1 + 0.25 * k * k), 0.12 * k)
             elif ty == "zoom-blur-in":
                 d = float(e.get("dur", 0.3)); k = 1 - t / d
                 if k > 0: f = zoom_blur(zoom(f, 1 + 0.25 * k * k), 0.12 * k)
+            elif ty.endswith("-out") and ty[:-4] in WHIPS:
+                d = float(e.get("dur", 0.25)); k = (t - (n / fps - d)) / d
+                if k > 0: f = cine.whip(f, min(1.0, k), ty[:-4], True)
+            elif ty.endswith("-in") and ty[:-3] in WHIPS:
+                d = float(e.get("dur", 0.25)); k = 1 - t / d
+                if k > 0: f = cine.whip(f, min(1.0, k), ty[:-3], False)
         for e in effects:
             if e["type"] != "panels": continue
             ticks = [float(x) for x in e["ticks"]]; boxes = e["boxes"]
@@ -113,10 +166,13 @@ def post(path, effects, fps):
                 if t + 1e-6 < tk: continue
                 x, y, w, h = lerp_box(b, k) if k > 0 else b
                 m[int(y * H):int((y + h) * H), int(x * W):int((x + w) * W)] = True
-            f = np.where(m[..., None], f, 0).astype(np.uint8)
-        out[i] = f
-    tmp = path[:-4] + "_fx.mp4"
-    write_frames(out, tmp, fps)
+            f = np.where(m[..., None], f, 0)
+        for L in layers: f = L.draw(f, t)
+        for e in effects:
+            if e["type"] == "light-leak": f = cine.light_leak(f, t, e, n / fps)
+            elif e["type"] == "flare": f = cine.flare(f, t, e, n / fps)
+        wr.write(f)
+    if wr.close() != 0: raise RuntimeError("effects pass failed to write " + tmp)
     os.replace(tmp, path)
 
 # ---------------- text reveal: lettering in the footage lights up letter by letter ----------------
@@ -275,15 +331,15 @@ def reveal(e, canvas, fps, n_frames, out):
     on = [round(t * fps) for t in ticks[:len(groups)]]
     lit = max(0, round(float(e["dark_from"]) * fps)) if e.get("dark_from") is not None else 0
     F, O = frame.astype(np.float32), off.astype(np.float32)
-    frames = np.empty((n_frames, ch, cw, 3), np.uint8)
+    wr = Writer(out, cw, ch, fps)
     for i in range(n_frames):
         if i < lit:
-            frames[i] = frame; continue
+            wr.write(F); continue
         x = O.copy()
         for m, t0 in zip(soft, on):
             if i >= t0:
                 pop = 1 + 0.12 * max(0, 1 - (i - t0) / 3) + sum(0.10 * max(0, 1 - abs(i - round(fl * fps)) / 3) for fl in flicks)
                 x = x * (1 - m) + np.clip(F * pop, 0, 255) * m
-        frames[i] = x.astype(np.uint8)
-    write_frames(frames, out, fps)
+        wr.write(x)
+    wr.close()
     return out

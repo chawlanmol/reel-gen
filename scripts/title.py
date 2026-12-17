@@ -42,6 +42,7 @@ def make(line1, line2, pos="top", W=W, H=H, style=None):
     c1 = hexrgb(st.get("color1", "#FFFFFF"))
     g0, g1 = [hexrgb(c) for c in (st.get("color2") or ["#FFF0BE", "#DEB25C"])]
     k = H / 1920                    # layout was drawn for 1920 high; scale for 4:5 and 1:1
+    q = W / 1080                    # type and spacing scale with the frame width (4K = 2x)
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     g = Image.new("L", (1, H), 0)
     if pos == "bottom":
@@ -53,12 +54,12 @@ def make(line1, line2, pos="top", W=W, H=H, style=None):
         for y in range(sh): g.putpixel((0, y), int(150 * (1 - y / sh) ** 1.6))
         y1 = int(300 * k)
     shade = Image.new("RGBA", (W, H), (0, 0, 0, 255)); shade.putalpha(g.resize((W, H))); im = Image.alpha_composite(im, shade)
-    size = 66
+    size = int(66 * q)
     probe = ImageDraw.Draw(Image.new("L", (1, 1)))
-    while line1 and probe.textlength(line1, font=ImageFont.truetype(bold_p, size)) > 940 and size > 36: size -= 2
+    while line1 and probe.textlength(line1, font=ImageFont.truetype(bold_p, size)) > 940 * q and size > 36 * q: size -= 2
     bold = ImageFont.truetype(bold_p, size)
-    ssize = 104
-    while line2 and probe.textlength(line2, font=ImageFont.truetype(script_p, ssize)) > 980 and ssize > 60: ssize -= 4
+    ssize = int(104 * q)
+    while line2 and probe.textlength(line2, font=ImageFont.truetype(script_p, ssize)) > 980 * q and ssize > 60 * q: ssize -= 4
     script = ImageFont.truetype(script_p, ssize)
 
     def layer(text, font, y, gold):
@@ -66,8 +67,8 @@ def make(line1, line2, pos="top", W=W, H=H, style=None):
         if not text: return
         x = (W - probe.textlength(text, font=font)) / 2
         m = Image.new("L", (W, H), 0); ImageDraw.Draw(m).text((x, y), text, font=font, fill=255)
-        sh = Image.new("RGBA", (W, H), (0, 0, 0, 0)); sh.putalpha(m.point(lambda v: int(v * 0.66)).filter(ImageFilter.GaussianBlur(6)))
-        im = Image.alpha_composite(im, sh.transform((W, H), Image.AFFINE, (1, 0, 0, 0, 1, -4)))
+        sh = Image.new("RGBA", (W, H), (0, 0, 0, 0)); sh.putalpha(m.point(lambda v: int(v * 0.66)).filter(ImageFilter.GaussianBlur(6 * q)))
+        im = Image.alpha_composite(im, sh.transform((W, H), Image.AFFINE, (1, 0, 0, 0, 1, -4 * q)))
         if gold:
             col = Image.new("RGBA", (W, H)); d = ImageDraw.Draw(col); bb = m.getbbox() or (0, y, W, y + 1)
             for yy in range(bb[1], bb[3] + 1):
@@ -77,8 +78,8 @@ def make(line1, line2, pos="top", W=W, H=H, style=None):
             col = Image.new("RGBA", (W, H), c1 + (255,))
         col.putalpha(m); im = Image.alpha_composite(im, col)
 
-    layer(line1, bold, y1 + (66 - size) // 2, False)
-    layer(line2, script, y1 + (88 if line1 else 0), True)
+    layer(line1, bold, y1 + (int(66 * q) - size) // 2, False)
+    layer(line2, script, y1 + (int(88 * q) if line1 else 0), True)
     return im
 
 def text_image(spec, W=W, H=H, upto=None):

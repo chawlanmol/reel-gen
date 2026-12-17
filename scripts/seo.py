@@ -43,7 +43,7 @@ def image(s, W=1080, H=1920):
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     if not words: return im
     x, y, w, h = s["box"]
-    size = int(s["size"]); font = ImageFont.truetype(font_file(s["font"]), size)
+    size = int(s["size"] * W / 1080); font = ImageFont.truetype(font_file(s["font"]), size)
     ls = lines(words, font, w * W)
     while len(ls) * size * 1.2 > h * H and size > 14:          # shrink to fit the strip rather than grow out of it
         size -= 2; font = ImageFont.truetype(font_file(s["font"]), size); ls = lines(words, font, w * W)
@@ -67,7 +67,7 @@ def check(video, s, frames=8):
     words = [w_.strip() for w_ in s["keywords"] if w_.strip()]
     hits = {k: 0 for k in words}
     for t in np.linspace(0.3, dur - 0.3, frames):
-        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", video, "-frames:v", "1",
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", video, "-frames:v", "1", "-vf", "scale=1080:1920",
                               "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
         fr = np.frombuffer(raw, np.uint8).reshape(1920, 1080, 3)
         y0, y1 = int((y - 0.01) * 1920), min(1920, int((y + h + 0.01) * 1920))

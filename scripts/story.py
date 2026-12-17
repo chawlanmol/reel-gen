@@ -176,6 +176,16 @@ def verify(work, video):
         if len(ts) > 32: ts = [ts[int(i * (len(ts) - 1) / 31)] for i in range(32)]
         what = s.get("step") or s.get("label", "")
         rows.append((f"{k + 1}. {t0:.2f}s\n{what[:22]}\n{what[22:44]}", [(f"{t:.2f}", frame(video, t, 72, 128)) for t in ts]))
+    # the file itself: 4K plans must come out 2160 wide and 10-bit (anything less was upscaled or banded somewhere)
+    from common import dims, is4k
+    st = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,pix_fmt,codec_name",
+                         "-of", "csv=p=0", video], capture_output=True, text=True).stdout.strip().split(",")
+    if len(st) >= 4:
+        codec, w, h, pix = st[0], int(st[1]), int(st[2]), st[3]
+        W, H = dims(plan)[:2]
+        ok = (w, h) == (W, H) and (not is4k(plan) or "10" in pix)
+        print(f"file: {codec} {w}x{h} {pix}" + ("" if ok else f"  <-- WRONG: the plan wants {W}x{H}" + (", 10-bit" if is4k(plan) else "")))
+    os.makedirs(os.path.join(work, "story"), exist_ok=True)
     paths = rows_to_pages(rows, os.path.join(work, "story", "final"), 72, 128, per_page=8, max_cols=16)
     print("look at:", *paths)
     print("for each shot: does it show its step, with the action complete (starts and finishes on screen)?\n"

@@ -1,6 +1,12 @@
 """Shared helpers for reel-gen: probing, filters, brand profile, beat grid, cache keys."""
 import json, math, os, subprocess, hashlib, functools
 
+# Homebrew's ffmpeg-full (keg-only) has zscale/libplacebo for true HDR tone-mapping: every script's
+# "ffmpeg"/"ffprobe" call (they all inherit this PATH) uses it when it is installed.
+for _d in ("/opt/homebrew/opt/ffmpeg-full/bin", "/usr/local/opt/ffmpeg-full/bin"):
+    if os.path.exists(os.path.join(_d, "ffmpeg")) and _d not in os.environ.get("PATH", "").split(":"):
+        os.environ["PATH"] = _d + ":" + os.environ.get("PATH", ""); break
+
 FPS = 30
 OUT_W, OUT_H = 1080, 1920          # default 9:16 frame (the brand profile's "aspect" can change it)
 ASPECTS = {"9:16": (1080, 1920), "4:5": (1080, 1350), "1:1": (1080, 1080)}
@@ -17,7 +23,7 @@ LOOKS = {
     "cool": "curves=master='0/0.02 0.5/0.5 1/0.96',colorbalance=rm=-0.03:bm=0.05:rh=-0.02:bh=0.03",
     "bw": "hue=s=0,eq=contrast=1.06",
 }
-LOOK_NAMES = list(LOOKS) + ["reference"]
+LOOK_NAMES = list(LOOKS) + ["reference", "lut:film-warm", "lut:teal-orange", "lut:cafe-mocha", "lut:bleach"]
 MOTIONS = ("push-in", "push-out", "static", "pan-left", "pan-right")
 # transition name -> (xfade name, default seconds). "cut" = hard cut on the beat.
 TRANSITIONS = {
@@ -25,6 +31,8 @@ TRANSITIONS = {
     "slide-left": ("slideleft", 0.25), "slide-right": ("slideright", 0.25), "zoom": ("zoomin", 0.3),
     "blur": ("hblur", 0.3),
     "zoom-blur": (None, 0.3),          # baked into the two shots by fx.py (zoom ramp + radial blur), joined by a cut
+    "whip-left": (None, 0.25), "whip-right": (None, 0.25),   # whip pans: baked by fx.py (slide + motion blur), joined by a cut
+    "whip-up": (None, 0.25), "whip-down": (None, 0.25),
 }
 
 def run(cmd, **kw):
@@ -61,19 +69,22 @@ def cover_dims(w, h, cw, ch):
     sw, sh = math.ceil(w * s / 2) * 2, math.ceil(h * s / 2) * 2
     return max(sw, cw), max(sh, ch)
 
-def canvas_filter(info, cw, ch, fx=0.5, fy=0.5):
-    """Scale a video/photo to cover the canvas (tone-mapping HDR on the way) and crop around focus fx/fy."""
+def canvas_filter(info, cw, ch, fx=0.5, fy=0.5, pix="yuv420p"):
+    """Scale a video/photo to cover the canvas (tone-mapping HDR on the way) and crop around focus fx/fy.
+    pix: the working pixel format (yuv420p for drafts, a 10-bit one for 4K: see quality())."""
     sw, sh = cover_dims(info["width"], info["height"], cw, ch)
     x, y = round((sw - cw) * fx), round((sh - ch) * fy)
     if info.get("hdr") and not has_zscale():
-        # no zscale in this ffmpeg: approximate HLG/PQ -> SDR (install ffmpeg with zimg for true tone-mapping)
-        scale = (f"scale={sw}:{sh}:flags=lanczos:in_color_matrix=bt2020:out_color_matrix=bt709,format=yuv420p,"
+        # no zscale in this ffmpeg: approximate HLG/PQ -> SDR (brew install ffmpeg-full for true tone-mapping)
+        scale = (f"scale={sw}:{sh}:flags=lanczos:in_color_matrix=bt2020:out_color_matrix=bt709,format={pix},"
                  f"eq=contrast=1.06:saturation=1.12:gamma=0.96")
     elif info.get("hdr"):
-        scale = (f"zscale=w={sw}:h={sh}:filter=lanczos:t=linear:npl=340,format=gbrpf32le,zscale=p=bt709,"
-                 f"tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p")
+        # HLG/PQ -> linear light -> BT.709 primaries -> tone-mapped (hable keeps highlight detail and colour)
+        # -> BT.709 gamma. Scaling happens in linear light, so edges don't darken.
+        scale = (f"zscale=w={sw}:h={sh}:filter=lanczos:t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,"
+                 f"tonemap=hable:desat=0:peak=4,zscale=t=bt709:m=bt709:r=tv,format={pix}")
     else:
-        scale = f"scale={sw}:{sh}:flags=lanczos,format=yuv420p"
+        scale = f"scale={sw}:{sh}:flags=lanczos,format={pix}"
     return f"{scale},crop={cw}:{ch}:{x}:{y}"
 
 def motion_filter(motion, dur, amount=0.04, OUT_W=OUT_W, OUT_H=OUT_H):
@@ -117,7 +128,7 @@ def grid(plan):
     return out
 
 def cache_key(s, n, tail, extra=""):
-    parts = [extra, json.dumps(s.get("effect") or [], sort_keys=True), str(s.get("motion_amount", "")), os.path.basename(s["file"]), f"{float(s.get('in', 0)):.3f}", f"{float(s.get('speed', 1)):.3f}",
+    parts = [extra, json.dumps(s.get("ramp") or "", sort_keys=True), json.dumps(s.get("effect") or [], sort_keys=True), str(s.get("motion_amount", "")), os.path.basename(s["file"]), f"{float(s.get('in', 0)):.3f}", f"{float(s.get('speed', 1)):.3f}",
              str(n), str(tail), s.get("motion", "push-in"), s.get("look", "calm"),
              f"{float(s.get('fx', 0.5)):.3f}", f"{float(s.get('fy', 0.5)):.3f}", str(os.path.getsize(s["file"]))]
     return hashlib.md5("|".join(parts).encode()).hexdigest()[:14]
@@ -144,11 +155,39 @@ def preset(plan):
     b = brand(plan)
     return b.get("presets", {}).get(plan.get("preset") or b.get("default_preset", ""), {})
 
+def is4k(plan):
+    return str(plan.get("quality", "draft")).lower() in ("4k", "uhd", "2160p")
+
 def dims(plan):
-    """(out_w, out_h, canvas, interp_canvas) for the profile's aspect ratio."""
+    """(out_w, out_h, canvas, interp_canvas) for the profile's aspect ratio and the plan's quality.
+    draft: 1080 wide, the canvas a third bigger (room for moves and crops).
+    4k: 2160 wide; the canvas only 10% bigger, since iPhone 4K is 2160 wide and more would only upscale."""
     w, h = ASPECTS.get(brand(plan).get("aspect", "9:16"), (OUT_W, OUT_H))
     ev = lambda x: int(x) // 2 * 2
+    if is4k(plan):
+        w, h = w * 2, h * 2
+        return w, h, (ev(w * 1.1), ev(h * 1.1)), (ev(w * 1.1), ev(h * 1.1))
     return w, h, (ev(w * 4 / 3), ev(h * 4 / 3)), (ev(w * 1.1), ev(h * 1.1))
+
+def quality(plan):
+    """Working pixel format, shot-clip encoder and extension, final-encoder arguments.
+    draft: 8-bit H.264 everywhere (fast). 4k: 10-bit 4:2:2 ProRes shot clips (hardware, no generation loss),
+    final 10-bit HEVC through VideoToolbox (Instagram takes HEVC; tagged hvc1 so Apple devices play it)."""
+    if is4k(plan):
+        pix = "yuv422p10le"
+        enc = ["-c:v", "prores_videotoolbox", "-profile:v", "standard", "-pix_fmt", "p210le"] \
+            if has_encoder("prores_videotoolbox") else ["-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le"]
+        final = ["-c:v", "hevc_videotoolbox", "-profile:v", "main10", "-pix_fmt", "p010le", "-b:v", "60M",
+                 "-maxrate", "80M", "-tag:v", "hvc1", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"] \
+            if has_encoder("hevc_videotoolbox") else ["-c:v", "libx265", "-preset", "medium", "-crf", "16",
+                 "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1"]
+        return dict(pix=pix, rgb="rgb48le", enc=enc, ext=".mov", final=final, deep=True)
+    return dict(pix="yuv420p", rgb="rgb24", enc=["-c:v", "libx264", "-preset", "medium", "-crf", "15", "-pix_fmt", "yuv420p"],
+                ext=".mp4", final=["-c:v", "libx264", "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p"], deep=False)
+
+@functools.lru_cache(None)
+def has_encoder(name):
+    return f" {name} " in run(["ffmpeg", "-hide_banner", "-encoders"]).stdout
 
 def source_stats(src, t, info, fx=0.5, fy=0.5):
     """Per-channel RGB mean/std of one frame of a shot (as it will be framed), cached on disk."""
@@ -166,24 +205,30 @@ def source_stats(src, t, info, fx=0.5, fy=0.5):
     os.makedirs(os.path.dirname(p), exist_ok=True); save(st, p)
     return st
 
-def reference_look(plan, stats):
+def reference_look(plan, stats, pix="yuv420p"):
     """The reference's colour on this shot: each RGB channel moved toward the reference's mean and spread
     (plan look_strength, default 0.7, so the shot keeps some of its own life)."""
     ref = plan.get("reference_look") or {}
     if not ref.get("mean"): return LOOKS["natural"]
     a = float(plan.get("look_strength", 0.7))
+    deep = "10" in pix
     ex = []
     for c, ch in enumerate("rgb"):
         k = min(1.6, max(0.6, ref["std"][c] / max(1.0, stats["std"][c])))
         gain = 1 + a * (k - 1); off = a * (ref["mean"][c] - k * stats["mean"][c])
-        ex.append(f"{ch}='clip(val*{gain:.4f}+{off:.2f},0,255)'")
-    return "format=rgb24,lutrgb=" + ":".join(ex) + ",format=yuv420p"
+        if deep: ex.append(f"{ch}='clip(val*{gain:.4f}+{off * 257:.1f},0,65535)'")
+        else: ex.append(f"{ch}='clip(val*{gain:.4f}+{off:.2f},0,255)'")
+    return f"format={'rgb48le' if deep else 'rgb24'},lutrgb=" + ":".join(ex) + f",format={pix}"
 
-def look_filter(name, plan, stats=None):
+def look_filter(name, plan, stats=None, pix="yuv420p"):
     """ffmpeg filter for a look. "brand" = the profile's LUT (.cube), falling back to calm.
-    "reference" = the reference reel's colour (needs the shot's stats, from source_stats)."""
+    "reference" = the reference reel's colour (needs the shot's stats, from source_stats).
+    "lut:<name>" = one of the bundled film LUTs (cine.LUTS) or a path to a .cube file."""
+    if str(name).startswith("lut:"):
+        import cine
+        return cine.lut_filter(name[4:]) or LOOKS["calm"]
     if name == "reference":
-        return reference_look(plan, stats) if stats else LOOKS["natural"]
+        return reference_look(plan, stats, pix) if stats else LOOKS["natural"]
     if name == "brand":
         lut = brand(plan).get("lut", "")
         if lut:

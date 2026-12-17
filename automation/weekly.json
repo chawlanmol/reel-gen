@@ -12,5 +12,12 @@
   6,
   40
  ],
- "upload_subfolder": "Finished reels"
+ "upload_subfolder": "Finished reels",
+ "quality": "4k",
+ "finish": {
+  "halation": 0.25,
+  "bloom": 0.1,
+  "vignette": 0.2,
+  "grain": 0.25
+ }
 }

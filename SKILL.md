@@ -92,6 +92,21 @@ $PY scripts/assemble.py WORK/plan.json --work WORK --out WORK/<Project>_reel_vN.
 ```
 Only changed shots re-render. Slow motion on 24/30 fps footage is motion-interpolated and takes longer. Read `check.jpg` before sending. Send the MP4 with a one-line summary, and update the storyboard.
 
+**4K and cinematic effects.** Edit and check at `quality: draft` (1080p, fast); render the reel that gets posted
+with `"quality": "4k"` in the plan (2160×3840, 10-bit, HDR tone-mapped properly: `brew install ffmpeg-full`,
+which `common.py` picks up by itself) and `--jobs 2` (4K shots are big). Add `--master WORK/<Project>_master.mov`
+for a ProRes master. On top of the copied reference, the plan can add (fields in references/plan-format.md):
+- **Look:** `finish` for the whole reel (film LUT, halation, bloom, vignette, grain); per-shot `look: lut:<name>`.
+  With a reference, keep its colour (`look: reference`) and use only the texture finish (no `lut`).
+- **Motion:** `ramp` speed ramps, `whip-*` transitions, `shake` on an impact or a drop, punch-ins.
+- **Subject:** `subject: bg-blur | color-pop`, `text-behind` (the place's name behind the person or cup).
+- **Overlays and text:** `overlay: steam | snow | dust | bokeh | light-leak | flare`, and `texts` with
+  `"anim": "word-on"` for captions that build word by word (on `ticks`, or over the first half of their time).
+Use them where they fit the story, not everywhere: steam on a hot cup, a light leak or flare into the reveal, a
+ramp on a pour, bg-blur on a person holding the drink, a text-behind title on the hero shot. Never cover a
+reference effect with one. Say in the summary which cinematic effects you added and where. Render time at 4K is
+roughly 30–90 s per shot plus 2–4 min to assemble a 15 s reel on an M3.
+
 **SEO keywords (on by default for posted reels).** Before assembling, write 5–8 keywords people would search for
 this reel (place + area, area + "cafe", city + "cafes", the drink, the occasion), and set them:
 `$PY scripts/seo.py set WORK/plan.json --keywords "Belaku Coffee Jayanagar, Jayanagar cafe, Bangalore cafes, ..."`.
@@ -111,7 +126,7 @@ Never put a commercial song into a reel they post: Instagram mutes reels with up
 ## Auto mode (unattended: `/reel-gen auto`, or the Sunday job)
 When the skill is run with `auto` (or by `automation/weekly.sh`), nobody is watching: never ask questions, make
 the sensible choice, skip the storyboard approval, and always finish with the email. Settings come from
-`automation/weekly.json` (Drive footage folder, recipients, preset, project). Work folder `~/reels/weekly/<date>/`;
+`automation/weekly.json` (Drive footage folder, recipients, preset, project, quality, finish). Work folder `~/reels/weekly/<date>/`;
 history `~/reels/weekly/history.json`: `{"references": [links used], "clips": {"<file>": "<date first used>"}}`.
 
 1. **Download the raw footage** from the Drive folder (`drive_folder_id`) into `~/reels/weekly/footage`
@@ -129,7 +144,9 @@ history `~/reels/weekly/history.json`: `{"references": [links used], "clips": {"
 3. **Make the reel in that reference's style and check it**: steps 2, 3 and 6 above with `--style reference`
    (copy the reference exactly first): read `reference_strips.jpg` against the effect list; **write the story
    (story.py sheet → story.json → story.py check) and re-plan from it**; check the footage choices, render, assemble with `--check` and read `check.jpg` (fix and re-render if broken), and make
-   the `--music` preview too. Set SEO keywords first (seo.py set: café/place, area, city, drink, occasion) and
+   the `--music` preview too. **Render the final reel in 4K** (`"quality": "4k"`, the texture finish
+   `{"halation": 0.25, "bloom": 0.1, "vignette": 0.2, "grain": 0.25}`, and 2–4 cinematic effects where they fit
+   the story: see "4K and cinematic effects"); draft at 1080p while checking, and list the effects in the email. Set SEO keywords first (seo.py set: café/place, area, city, drink, occasion) and
    pass `seo.py check`; put the caption line in the email. Then `story.py verify` and read the sheets: if any shot is out of order,
    incomplete or not what its step says, fix story.json, re-plan, re-render. Don't upload a reel that fails it. Files `<Project>_<date>.mp4` and `<Project>_<date>_preview_with_song.mp4`.
 4. **Upload the reel and the preview with the song**, the original files, never re-encoded smaller, to the
@@ -170,7 +187,8 @@ Then update history.json, and commit the scout report to main and push.
 - A Drive folder "not found" means it isn't shared with the connected Google account.
 - Instagram pages can't be fetched as web pages: `reference.py` downloads the video with yt-dlp; if that's refused, use `--cookies-from-browser chrome` or a screen recording. Claude in Chrome (`references/reference-reels.md`) is the manual fallback.
 - Reference reels often join shots with dissolves over the same background; plain cut detectors miss them, so `reference.py` compares frames 0.27 s apart.
-- ffmpeg without `zscale` (Homebrew's default build) can't tone-map iPhone HDR properly: `common.py` falls back to an approximate conversion that looks natural. For exact tone-mapping use an ffmpeg built with zimg.
+- ffmpeg without `zscale` (Homebrew's default build) can't tone-map iPhone HDR properly: `common.py` falls back to an approximate conversion. `brew install ffmpeg-full` (keg-only, installed next to the normal one) has it, and `common.py` puts it first on PATH for every script. Installing it can upgrade shared libraries (x265) and break the normal `ffmpeg` until `brew upgrade ffmpeg`.
+- At 4K, full-frame overlay PNGs re-read every frame made assembling take minutes: overlays are cropped to what they draw and decoded once. `fx.py` streams frames (a 4K shot held in memory is several GB).
 - `xfade` needs both inputs on the same timebase; `assemble.py` pins everything to 1/30.
 - 4K HEVC decoding is the slow part of analysis: frames are dropped to 4 fps before scaling and decoded with VideoToolbox.
 - In-point + length can run past the end of a short clip at slow speeds; `render.py` pulls the start earlier automatically, and fails loudly if a shot still comes up short.
