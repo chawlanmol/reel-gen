@@ -38,6 +38,10 @@ if [[ -n "$FID" ]] && command -v rclone >/dev/null; then
   fi
 fi
 echo "=== Drive upload: $DRIVE_UP"
+# test runs: REEL_EMAIL_TO=addr automation/weekly.sh sends the email only there
+TEST_NOTE=""
+[[ -n "${REEL_EMAIL_TO:-}" ]] && TEST_NOTE="TEST RUN: email only $REEL_EMAIL_TO (not the recipients in weekly.json), subject starting [TEST]."
+echo "=== ${TEST_NOTE:-normal run}"
 
 # 2. Chrome must be open (logged in to Instagram) for the scout
 open -ga "Google Chrome"; sleep 30
@@ -50,5 +54,6 @@ caffeinate -is timeout 4h claude -p --chrome --permission-mode acceptEdits \
     mcp__claude-artifacts \
   <<< "$(cat automation/weekly_prompt.md)
 Work folder for this run: ~/reels/weekly/$RUN (log ~/reels/weekly/logs/$DAY.log).
-Drive upload check: $DRIVE_UP"
+Drive upload check: $DRIVE_UP
+$TEST_NOTE"
 echo "=== $(date) exit $?"
