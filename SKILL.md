@@ -92,6 +92,17 @@ $PY scripts/assemble.py WORK/plan.json --work WORK --out WORK/<Project>_reel_vN.
 ```
 Only changed shots re-render. Slow motion on 24/30 fps footage is motion-interpolated and takes longer. Read `check.jpg` before sending. Send the MP4 with a one-line summary, and update the storyboard.
 
+**SEO keywords (on by default for posted reels).** Before assembling, write 5–8 keywords people would search for
+this reel (place + area, area + "cafe", city + "cafes", the drink, the occasion), and set them:
+`$PY scripts/seo.py set WORK/plan.json --keywords "Belaku Coffee Jayanagar, Jayanagar cafe, Bangalore cafes, ..."`.
+`assemble.py` then burns them in as faint text (40% white) in the bottom strip that Instagram's caption and audio
+name cover, outside the profile grid's 3:4 crop. After assembling, `$PY scripts/seo.py check <reel>.mp4 --plan
+WORK/plan.json` must read every keyword on at least half the frames (OCR); if not, raise `--opacity` 0.05 at a time.
+Give the user the printed caption line too: the same keywords go visibly in the caption's first line and as a
+`[...]` line at its end. Tell them plainly the hidden text is an experiment: it helps Instagram know where and to
+whom to show the reel first, it doesn't make a reel spread (the hook and shares do), and on some phones the
+strip may show faintly under the caption.
+
 Sound: shots with `"audio": "original"` keep their own sound (grinder, pour) in the file. `--music` also mixes the reference song, offset so its beats land on the cuts and ducked under ASMR sounds: use that for a **private preview** to check the sync, or for music the user owns. `--audio FILE` mixes any other owned or royalty-free track.
 
 ### 7. Music
@@ -118,7 +129,8 @@ history `~/reels/weekly/history.json`: `{"references": [links used], "clips": {"
 3. **Make the reel in that reference's style and check it**: steps 2, 3 and 6 above with `--style reference`
    (copy the reference exactly first): read `reference_strips.jpg` against the effect list; **write the story
    (story.py sheet → story.json → story.py check) and re-plan from it**; check the footage choices, render, assemble with `--check` and read `check.jpg` (fix and re-render if broken), and make
-   the `--music` preview too. Then `story.py verify` and read the sheets: if any shot is out of order,
+   the `--music` preview too. Set SEO keywords first (seo.py set: café/place, area, city, drink, occasion) and
+   pass `seo.py check`; put the caption line in the email. Then `story.py verify` and read the sheets: if any shot is out of order,
    incomplete or not what its step says, fix story.json, re-plan, re-render. Don't upload a reel that fails it. Files `<Project>_<date>.mp4` and `<Project>_<date>_preview_with_song.mp4`.
 4. **Upload the reel and the preview with the song**, the original files, never re-encoded smaller, to the
    subfolder `Finished reels` inside the same Drive folder (the footage download skips it, so reels never come

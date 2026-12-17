@@ -29,6 +29,7 @@ One file describes the whole reel. The storyboard page reads it and gives it bac
 | `beat` | Seconds per beat of the song (median). Every shot lasts a whole number of half-beats, so cuts land on the beat. |
 | `beat_times` | The song's real beat timestamps from `reference.py`, with 0 = the reel's start. When present, cuts land on these (songs drift; a fixed grid doesn't). Changing `beat` on the storyboard removes them and switches to a steady grid. |
 | `music` | The reference song and where in it the reel starts (its first beat). Used only by `assemble.py --music`, and as the "Use audio" start point in Instagram. |
+| `seo` | `{keywords: [...], opacity: 0.4, size: 26}`: search keywords burned in faintly at the very bottom for the whole reel (`seo.py`). Omit for none. |
 | `title.pos` | `top` or `bottom`. Leave both lines empty for no title. |
 | `id` | Stable id. Never reuse or renumber ids; the page numbers shots for display only. |
 | `label` | Short human name shown on the page and in messages ("The courtyard"). |
