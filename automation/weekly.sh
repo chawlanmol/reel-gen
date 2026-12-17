@@ -18,12 +18,26 @@ RUN="$DAY"; n=2; while [[ -e "$BASE/$RUN" ]]; do RUN="${DAY}_$n"; n=$((n+1)); do
 export REEL_RUN="$RUN"
 echo "=== $(date) weekly reel, work folder ~/reels/weekly/$RUN"
 
-# 1. footage: mirror the Drive folder (rclone, read-only) into ~/reels/weekly/footage
+# 1. footage: mirror the Drive folder (rclone) into ~/reels/weekly/footage
 FID=$(/usr/bin/python3 -c "import json;print(json.load(open('$REPO/automation/weekly.json'))['drive_folder_id'])")
 if [[ -n "$FID" ]] && command -v rclone >/dev/null; then
   rclone copy gdrive: "$BASE/footage" --drive-root-folder-id "$FID" --drive-shared-with-me=false \
     --filter "- Finished reels/**" --filter "+ *.{mov,MOV,mp4,MP4,m4v,heic,HEIC,jpg,JPG,jpeg,png}" --filter "- *" --transfers 4 || echo "rclone failed"
 fi
+
+# 1b. can this run upload? The gdrive remote needs full "drive" scope; drive.readonly downloads but can't upload.
+DRIVE_UP="not checked"
+if [[ -n "$FID" ]] && command -v rclone >/dev/null; then
+  SCOPE=$(rclone config show gdrive 2>/dev/null | awk -F' = ' '$1=="scope"{print $2}')
+  if [[ "$SCOPE" != "drive" ]]; then
+    DRIVE_UP="NO: rclone remote gdrive has scope '${SCOPE:-unset}', not 'drive'. Fix on the Mac: rclone config update gdrive scope drive, then rclone config reconnect gdrive:"
+  elif rclone mkdir "gdrive:Finished reels" --drive-root-folder-id "$FID"; then
+    DRIVE_UP="OK (scope drive, Finished reels folder writable)"
+  else
+    DRIVE_UP="NO: rclone could not write to the Finished reels folder (see the log above this line)"
+  fi
+fi
+echo "=== Drive upload: $DRIVE_UP"
 
 # 2. Chrome must be open (logged in to Instagram) for the scout
 open -ga "Google Chrome"; sleep 30
@@ -35,5 +49,6 @@ caffeinate -is timeout 4h claude -p --chrome --permission-mode acceptEdits \
     mcp__claude-in-chrome mcp__claude_ai_Gmail__send_message mcp__claude_ai_Google_Drive \
     mcp__claude-artifacts \
   <<< "$(cat automation/weekly_prompt.md)
-Work folder for this run: ~/reels/weekly/$RUN (log ~/reels/weekly/logs/$DAY.log)."
+Work folder for this run: ~/reels/weekly/$RUN (log ~/reels/weekly/logs/$DAY.log).
+Drive upload check: $DRIVE_UP"
 echo "=== $(date) exit $?"

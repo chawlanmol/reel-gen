@@ -120,15 +120,22 @@ history `~/reels/weekly/history.json`: `{"references": [links used], "clips": {"
 4. **Upload the reel and the preview with the song**, the original files, never re-encoded smaller, to the
    subfolder `Finished reels` inside the same Drive folder (the footage download skips it, so reels never come
    back as raw clips): `rclone copy <file> "gdrive:Finished reels" --drive-root-folder-id <drive_folder_id>`
-   (rclone creates the subfolder; it needs the `gdrive` remote with full `drive` scope). If rclone can't write,
-   upload through Chrome at drive.google.com, still the original file.
+   (rclone creates the subfolder; it needs the `gdrive` remote with full `drive` scope). Then get each file's
+   link: `rclone link "gdrive:Finished reels/<file>" --drive-root-folder-id <drive_folder_id>` (a full
+   https://drive.google.com/... URL, shared to anyone with the link). The prompt's "Drive upload check" line says
+   whether rclone can write: if it says NO, don't try rclone; upload through Chrome at drive.google.com (the
+   original file, with the Chrome file-upload tool, never re-encoded) and copy each file's share link from Drive.
 5. **Email both recipients** (Gmail), subject `Sunday reel - <date>`, **with the posting version attached**:
    the Gmail tool attaches a file straight from disk, no inline content needed: set the attachment's `content`
    to `sha256:<sha256 of the file>:<its absolute path>` (`shasum -a 256 <file>`), `filename` to the file's
    name, `mimeType` `video/mp4`. Gmail's limit is 25 MB for the whole email, so attach the posting version if
    it's under 24 MB (the preview with the song too, only if both together are); anything that doesn't fit goes
-   as its Drive link. Never shrink a file to make it fit. If a file is neither attached nor uploaded, say so
-   at the top of the email with its path on the Mac. Plain-text body: what the reel is in 1–2 lines,
+   as its Drive link. Never shrink a file to make it fit. **The email must carry the reel itself: the attached
+   posting version, and a Drive link for each uploaded file, written out in full (https://drive.google.com/...),
+   at the top under "THE REEL".** Check the draft before sending: no Drive link and no attachment means the
+   reel is missing, so fix the upload or the attachment first. Only if both truly failed, send anyway with
+   "REEL NOT ATTACHED" at the top, the file paths on the Mac, the exact error, and the fix (for a scope
+   problem: `rclone config update gdrive scope drive`, then `rclone config reconnect gdrive:`). Plain-text body: what the reel is in 1–2 lines,
    the Drive links, the reference reel and its account, the effects copied, how to post it (open the
    reference reel, tap the audio name, Use audio, pick this video, song start 0), and the week's top 5 trending
    reels. If any step failed and couldn't be fixed, still send it, saying what failed and the log path
