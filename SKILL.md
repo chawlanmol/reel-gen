@@ -125,18 +125,17 @@ history `~/reels/weekly/history.json`: `{"references": [links used], "clips": {"
    https://drive.google.com/... URL, shared to anyone with the link). The prompt's "Drive upload check" line says
    whether rclone can write: if it says NO, don't try rclone; upload through Chrome at drive.google.com (the
    original file, with the Chrome file-upload tool, never re-encoded) and copy each file's share link from Drive.
-5. **Email both recipients** (Gmail), subject `Sunday reel - <date>`, **with the posting version attached**:
-   the Gmail tool attaches a file straight from disk, no inline content needed: set the attachment's `content`
-   to `sha256:<sha256 of the file>:<its absolute path>` (`shasum -a 256 <file>`), `filename` to the file's
-   name, `mimeType` `video/mp4`. Gmail's limit is 25 MB for the whole email, so attach the posting version if
-   it's under 24 MB (the preview with the song too, only if both together are); anything that doesn't fit goes
-   as its Drive link. Never shrink a file to make it fit. **The email must carry the reel itself: the attached
-   posting version, and a Drive link for each uploaded file, written out in full (https://drive.google.com/...),
-   at the top under "THE REEL".** Check the draft before sending: no Drive link and no attachment means the
-   reel is missing, so fix the upload or the attachment first. Only if both truly failed, send anyway with
-   "REEL NOT ATTACHED" at the top, the file paths on the Mac, the exact error, and the fix (for a scope
-   problem: `rclone config update gdrive scope drive`, then `rclone config reconnect gdrive:`). Plain-text body: what the reel is in 1–2 lines,
-   the Drive links, the reference reel and its account, the effects copied, how to post it (open the
+5. **Email both recipients** (Gmail), subject `Sunday reel - <date>`, **with a Drive link for each uploaded
+   file, written out in full (https://drive.google.com/...), at the top under "THE REEL"**. The Gmail tool's
+   `attachments[].content` needs the actual base64 file bytes (a `sha256:<hash>:<path>` file reference is
+   rejected: "an attachment's content is a file reference starting with sha256:, not the file itself" — an
+   older version of this tool accepted that shorthand, this one doesn't), and a 19–20 MB reel is ~26 MB of
+   base64 text, too large to paste into one tool call — so don't attempt the attachment; the Drive links are
+   the delivery. Never shrink a file to make it fit. Check the draft before sending: no Drive link means the
+   reel is missing, so fix the upload first. If the upload itself failed (not just the attachment), send anyway
+   with "REEL NOT ATTACHED" at the top, the file paths on the Mac, the exact error, and the fix (for a Drive
+   scope problem: `rclone config update gdrive scope drive`, then `rclone config reconnect gdrive:`). Plain-text
+   body: what the reel is in 1–2 lines, the Drive links, the reference reel and its account, the effects copied, how to post it (open the
    reference reel, tap the audio name, Use audio, pick this video, song start 0), and the week's top 5 trending
    reels. If any step failed and couldn't be fixed, still send it, saying what failed and the log path
    (`~/reels/weekly/logs/<date>.log`).
@@ -171,7 +170,17 @@ Then update history.json, and commit the scout report to main and push.
   Caption colour is read from the pixels that stay still while the picture behind them changes.
 - Test run 2 got the order right but swapped key actions for moments next to them (the bag held up instead of
   torn open, a hand on the scale instead of the beans going into the grinder) and called syrup "ice"; and it
-  emailed without the reel, wrongly thinking Gmail needs the file inline (it takes a sha256:<hash>:<path> reference).
+  emailed without the reel, wrongly thinking Gmail needs the file inline (a sha256:<hash>:<path> reference used
+  to work for that). Test run 3: the Gmail tool no longer accepts that shorthand ("an attachment's content is a
+  file reference starting with sha256:, not the file itself") and a 19–20 MB reel is too much base64 text to
+  paste into one tool call, so the attachment is out of reach here — the Drive links under "THE REEL" are the
+  delivery now, not a belt-and-suspenders extra.
+- Test run 3 also force-fit a one-off, low-confidence "text reveal" reading onto the footage: a background shop
+  decal OCR'd as a single garbled frame, really noise from the same caption already copied as overlay text. Taking
+  it at face value would have opened the reel on an unrelated, off-brand cup shot (a different cafe's logo,
+  filmed on a different day, the only "legible sign" in the footage). A text-reveal detection with one tick and
+  `dark_from` already lit (not actually lighting up from dark) is suspect; check what it's reading against the
+  reel's own overlay caption before forcing footage to match it.
 - The first auto run ordered shots by guessed category (packaging, grinding, pouring...) and by which clip suited
   an effect: the finale opened the reel, a bag was shown, ground, then opened, an empty glass came after a
   finished drink, and actions were cut mid-way. Now the story (story.py) decides the order and keeps actions whole.
