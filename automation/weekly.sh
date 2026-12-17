@@ -21,9 +21,28 @@ echo "=== $(date) weekly reel, work folder ~/reels/weekly/$RUN"
 # 1. footage: mirror the Drive folder (rclone) into ~/reels/weekly/footage
 FID=$(/usr/bin/python3 -c "import json;print(json.load(open('$REPO/automation/weekly.json'))['drive_folder_id'])")
 if [[ -n "$FID" ]] && command -v rclone >/dev/null; then
-  rclone copy gdrive: "$BASE/footage" --drive-root-folder-id "$FID" --drive-shared-with-me=false \
-    --filter "- Finished reels/**" --filter "+ *.{mov,MOV,mp4,MP4,m4v,heic,HEIC,jpg,JPG,jpeg,png}" --filter "- *" --transfers 4 || echo "rclone failed"
+  # an exact mirror: clips removed from Drive leave the Mac too (moved to old-footage/<date>, never deleted).
+  # Files still uploading are left for the next pass: wait until the folder is unchanged for 2 minutes.
+  SYNC=(gdrive: "$BASE/footage" --drive-root-folder-id "$FID" --drive-shared-with-me=false
+    --filter "- Finished reels/**" --filter "+ *.{mov,MOV,mp4,MP4,m4v,heic,HEIC,jpg,JPG,jpeg,png}" --filter "- *")
+  prev=""; for i in {1..15}; do
+    now=$(rclone lsl "${SYNC[@]}" 2>/dev/null | sort)
+    [[ -n "$now" && "$now" == "$prev" ]] && break
+    prev="$now"; sleep 120
+  done
+  rclone sync "${SYNC[@]}" --backup-dir "$BASE/old-footage/$RUN" --transfers 4 || echo "rclone failed"
 fi
+# this week's footage = clips in the folder that no earlier reel used (history.json)
+NEW=$(/usr/bin/python3 - "$BASE" <<'EOF'
+import json, os, sys
+base = sys.argv[1]; h = os.path.join(base, "history.json")
+used = json.load(open(h)).get("clips", {}) if os.path.exists(h) else {}
+d = os.path.join(base, "footage")
+print("\n".join(sorted(f for f in os.listdir(d) if os.path.isfile(os.path.join(d, f)) and not f.startswith(".") and f not in used)))
+EOF
+)
+echo "=== new footage this week: $(echo -n "$NEW" | grep -c .) clips"
+echo "$NEW"
 
 # 1b. can this run upload? The gdrive remote needs full "drive" scope; drive.readonly downloads but can't upload.
 DRIVE_UP="not checked"
@@ -55,5 +74,7 @@ caffeinate -is timeout 4h claude -p --chrome --permission-mode acceptEdits \
   <<< "$(cat automation/weekly_prompt.md)
 Work folder for this run: ~/reels/weekly/$RUN (log ~/reels/weekly/logs/$DAY.log).
 Drive upload check: $DRIVE_UP
+NEW FOOTAGE (in ~/reels/weekly/footage, not used in any earlier reel; use only these):
+${NEW:-NONE}
 $TEST_NOTE"
 echo "=== $(date) exit $?"

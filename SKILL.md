@@ -103,15 +103,18 @@ the sensible choice, skip the storyboard approval, and always finish with the em
 `automation/weekly.json` (Drive footage folder, recipients, preset, project). Work folder `~/reels/weekly/<date>/`;
 history `~/reels/weekly/history.json`: `{"references": [links used], "clips": {"<file>": "<date first used>"}}`.
 
-1. **Download the raw footage** from the Drive folder (`drive_folder_id`) into `~/reels/weekly/footage`:
-   `rclone copy gdrive: ~/reels/weekly/footage --drive-root-folder-id <id> --exclude "Finished reels/**"`
-   (weekly.sh does this before starting; re-run it if the folder is empty). Prefer clips not in history.clips.
-   No footage at all: stop and email that the folder is empty or not synced.
+1. **Download the raw footage** from the Drive folder (`drive_folder_id`) into `~/reels/weekly/footage`
+   (weekly.sh mirrors the folder before starting, waiting until uploads finish; clips removed from Drive are
+   moved out to `~/reels/weekly/old-footage/`). **Use only the clips in the prompt's NEW FOOTAGE list**: the
+   week's footage, i.e. files in the Drive folder that no earlier reel used. Pass just those files to the
+   scripts, never the whole footage folder; an old clip never fills a gap. NEW FOOTAGE is NONE: make no reel;
+   email that no new footage was added to the Drive folder this week (and the top 5 trending reels), then stop.
 2. **Find this week's trending reels** with the reel-scout skill (Way 1, in Chrome), and **pick one that suits
    the footage**: cut to music (not talking, tutorial or song-less ASMR), 6–40 s, several shots, matching the
    footage (cafe visit for cafe footage, coffee making for coffee footage), not in history.references; the most
    liked that fits. Run `reference.py` on it first; fewer than 4 shots or no beat → take the next.
-   Chrome unreachable → use the newest report in `reel-scout/reports/` and say so in the email.
+   Scout fresh on every run: reuse a report only if it was made today. Chrome unreachable → use the newest
+   report in `reel-scout/reports/` and say so in the email, with its date.
 3. **Make the reel in that reference's style and check it**: steps 2, 3 and 6 above with `--style reference`
    (copy the reference exactly first): read `reference_strips.jpg` against the effect list; **write the story
    (story.py sheet → story.json → story.py check) and re-plan from it**; check the footage choices, render, assemble with `--check` and read `check.jpg` (fix and re-render if broken), and make
