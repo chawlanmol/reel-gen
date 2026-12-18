@@ -193,6 +193,18 @@ def visual_steps(fr30, box, t0, t1):
     return [round((a + i + 1) / FPS, 3) for i in range(len(d))
             if d[i] > thr and d[i] >= d[max(0, i - 1):i + 2].max()]
 
+def lights_up(fr30, box, t0, t1, rise=10.0):
+    """Does the text area get clearly brighter from just before the text appears to when it is fully read?
+    A sign lighting up does; printed lettering turning or sliding into view mostly doesn't."""
+    h, w = fr30.shape[1:3]
+    x0, y0 = int(box[0] * w), int(box[1] * h); x1, y1 = int((box[0] + box[2]) * w) + 1, int((box[1] + box[3]) * h) + 1
+    def lum(t):
+        i = min(len(fr30) - 1, max(0, int(round(t * FPS))))
+        return float(fr30[i, y0:y1, x0:x1].astype(np.float32).mean())
+    a, b = lum(max(0.0, t0 - 0.15)), lum(t1)
+    # from dark: a carton sliding in over a grey wall rose 76 -> 119 (0.64), a sign switching on starts far lower
+    return b - a >= rise and a <= 0.55 * b
+
 def analyse_text(video, fr30, shots, motions, onsets, dur):
     """-> (effects per shot number, overlay texts)"""
     import ocr
@@ -267,6 +279,8 @@ def analyse_text(video, fr30, shots, motions, onsets, dur):
                 for sb in subs:
                     texts.append(dict(text=sb["text"], start=sb["appears"], end=end, box=sb["box"], anim="cut",
                                       color=text_colour(video, min(sb["appears"] + 0.2, end - 0.05), sb["box"], (sb["appears"] + 0.3, end))))
+            elif lit_until is None and not lights_up(fr30, final[2], tr[0][0], t_full):
+                pass    # lettering that only came into view (a carton turned or slid into frame), not lit up from dark
             else:
                 effects.setdefault(sh["n"], []).append(ev)
             used.add(id(tr))
@@ -443,7 +457,9 @@ def analyse(video, shots, work, onsets=()):
         s["effects"] += [e for e in jumps(fr30, g, s) if not any(a <= e["t"] <= b for a, b in quiet)]
         # across the cut into this shot: same place but a new look or zoom = a match cut (lights on, punch-in)
         c = int(round(s["start"] * FPS))
-        if 2 <= c < len(g) and s["n"] > 1:
+        # only across a hard cut from a lit frame: out of a dip to black, a flash or a zoom-blur, the "jump" in
+        # look is the transition itself (a x3.7 brightness "match cut" out of a black dip blew a shot out to white)
+        if 2 <= c < len(g) and s["n"] > 1 and s.get("transition_in", "cut") == "cut" and look_of(fr30[c - 1])[0] > 0.12:
             r = relate(g[c - 1], g[c])
             if r is not None:
                 tj = tone_jump(fr30[c - 1], fr30[c])
