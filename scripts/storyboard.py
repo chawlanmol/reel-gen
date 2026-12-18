@@ -124,8 +124,6 @@ label.f{display:block;font-size:14px;font-weight:600}
 <label class="f">Title, line 2 (script)<input type="text" id="l2"></label>
 <label class="f">Title position<select id="pos"><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
 <label class="f">Seconds per beat<input type="number" id="beat" step="0.001" min="0.2" max="3"></label>
-<label class="f">Quality<select id="quality"><option value="draft">Draft, 1080p (fast)</option><option value="4k">4K, 10-bit (final)</option></select></label>
-<label class="f">Film finish<select id="finish"><option value="none">None</option><option value="film">Film (warm, grain, halation)</option><option value="soft">Soft (cafe mocha, bloom)</option><option value="punchy">Punchy (teal-orange)</option><option value="clean">Clean (light grain)</option></select></label>
 </div></div></section>
 
 <style>
@@ -157,13 +155,13 @@ label.f{display:block;font-size:14px;font-weight:600}
 <script>
 {
 const P=__DATA__, KEY='reelgen:__HASH__';
-const B={beats:[0.25,0.5,0.75,1,1.25,1.5,2,2.5,3,3.5,4,6,8],speed:[0.5,0.6,0.75,0.8,1,1.25,1.5,2],motion:['push-in','push-out','static','pan-left','pan-right'],look:['reference','calm','natural','warm','cool','bw','lut:film-warm','lut:teal-orange','lut:cafe-mocha','lut:bleach'].concat(__LUT__?['brand']:[]),transition:['cut','dissolve','flash','dip','zoom-blur','whip-left','whip-right','whip-up','whip-down','slide-left','slide-right','zoom','blur'],audio:['mute','original'],ramp:['none','slow-mid','ramp-in','ramp-out','hit'],subject:['none','bg-blur','color-pop'],overlay:['none','light-leak','flare','steam','snow','dust','bokeh']};
+const B={beats:[0.25,0.5,0.75,1,1.25,1.5,2,2.5,3,3.5,4,6,8],speed:[0.5,0.6,0.75,0.8,1,1.25,1.5,2],motion:['push-in','push-out','static','pan-left','pan-right'],look:['reference','calm','natural','warm','cool','bw'].concat(__LUT__?['brand']:[]),transition:['cut','dissolve','flash','dip','zoom-blur','slide-left','slide-right','zoom','blur'],audio:['mute','original']};
 const $=id=>document.getElementById(id);
 const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clone=o=>JSON.parse(JSON.stringify(o));
 let S;try{S=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){S=null}
 if(!S)S=clone(P);
-for(const s of S.shots){delete s.img;s.keep=s.keep!==false;s.beats=+s.beats||1;s.speed=+s.speed||1;s.motion=s.motion||'push-in';s.look=s.look||'calm';s.transition=s.transition||'cut';s.audio=s.audio||'mute';s.ramp=s.ramp||'none';s.subject=s.subject||'none';s.overlay=s.overlay||'none';s.note=s.note||''}
+for(const s of S.shots){delete s.img;s.keep=s.keep!==false;s.beats=+s.beats||1;s.speed=+s.speed||1;s.motion=s.motion||'push-in';s.look=s.look||'calm';s.transition=s.transition||'cut';s.audio=s.audio||'mute';s.note=s.note||''}
 S.title=S.title||{};
 const store=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 const sel=(f,i,v,dis)=>'<select data-f="'+f+'" data-i="'+i+'"'+(dis?' disabled':'')+'>'+(B[f].map(String).includes(String(v))||!v?B[f]:B[f].concat([v]).sort((x,y)=>typeof x==='number'?x-y:0)).map(o=>'<option'+(String(o)===String(v)?' selected':'')+'>'+o+'</option>').join('')+'</select>';
@@ -178,12 +176,11 @@ function render(){
     '<div class="row"><button data-act="keep" data-i="'+i+'" aria-pressed="'+s.keep+'">'+(s.keep?'Keep ✓':'Add back')+'</button><button data-act="up" data-i="'+i+'" aria-label="Move earlier">↑</button><button data-act="down" data-i="'+i+'" aria-label="Move later">↓</button></div>'+
     '<div class="ctl"><label>Beats'+sel('beats',i,s.beats)+'</label><label>Speed'+sel('speed',i,s.speed,s.photo)+'</label><label>Motion'+sel('motion',i,s.motion)+'</label><label>Look'+sel('look',i,s.look)+'</label></div>'+
     '<div class="ctl"><label>Transition into next'+sel('transition',i,s.transition)+'</label><label>Sound'+sel('audio',i,s.audio,s.photo)+'</label></div>'+
-    '<div class="ctl"><label>Speed ramp'+sel('ramp',i,typeof s.ramp==='string'?s.ramp:'custom',s.photo)+'</label><label>Subject'+sel('subject',i,s.subject)+'</label><label>Overlay'+sel('overlay',i,s.overlay)+'</label></div>'+
     '<label class="f" style="font-size:12px">Note<input type="text" data-f="note" data-i="'+i+'" value="'+esc(s.note)+'" placeholder="e.g. start later, crop left"></label></article>'}).join('');
   $('json').textContent=exportText();
 }
-function exportText(){const o=clone(S);o.shots=o.shots.map(s=>{const r={};for(const k of ['id','label','file','in','beats','speed','ramp','motion','motion_amount','look','transition','audio','subject','overlay','keep','note','info','fx','fy','tdur','effect'])if(s[k]!==undefined&&s[k]!==''&&s[k]!=='none'&&s[k]!=='custom')r[k]=s[k];return r});return JSON.stringify(o,null,1)}
-function setTitle(){$('l1').value=S.title.line1||'';$('l2').value=S.title.line2||'';$('pos').value=S.title.pos||'top';$('beat').value=S.beat||0.857;$('quality').value=S.quality||'draft';$('finish').value=typeof S.finish==='string'?S.finish:(S.finish?'film':'none')}
+function exportText(){const o=clone(S);o.shots=o.shots.map(s=>{const r={};for(const k of ['id','label','file','in','beats','speed','motion','motion_amount','look','transition','audio','keep','note','info','fx','fy','tdur','effect'])if(s[k]!==undefined&&s[k]!=='')r[k]=s[k];return r});return JSON.stringify(o,null,1)}
+function setTitle(){$('l1').value=S.title.line1||'';$('l2').value=S.title.line2||'';$('pos').value=S.title.pos||'top';$('beat').value=S.beat||0.857}
 $('grid').addEventListener('click',e=>{const b=e.target.closest('button[data-act]');if(!b)return;const i=+b.dataset.i,a=b.dataset.act;
   if(a==='keep')S.shots[i].keep=!S.shots[i].keep;
   if(a==='up'&&i>0)[S.shots[i-1],S.shots[i]]=[S.shots[i],S.shots[i-1]];
@@ -193,8 +190,6 @@ $('grid').addEventListener('change',e=>{const el=e.target;if(!el.dataset.f)retur
 $('l1').addEventListener('input',e=>{S.title.line1=e.target.value;store();$('json').textContent=exportText()});
 $('l2').addEventListener('input',e=>{S.title.line2=e.target.value;store();$('json').textContent=exportText()});
 $('pos').addEventListener('change',e=>{S.title.pos=e.target.value;store();render()});
-$('quality').addEventListener('change',e=>{S.quality=e.target.value;store();render()});
-$('finish').addEventListener('change',e=>{if(e.target.value==='none')delete S.finish;else S.finish=e.target.value;store();render()});
 $('beat').addEventListener('change',e=>{const v=+e.target.value;if(v>=0.2&&v<=3){S.beat=v;delete S.beat_times;store();render()}});
 $('copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(exportText());$('msg').textContent='Copied. Paste it into the chat.'}catch(e){$('msg').textContent='Copy was blocked here. Open "Show the plan text", select it and copy by hand.';document.querySelector('details').open=true}});
 $('reset').addEventListener('click',()=>{S=clone(P);for(const s of S.shots){delete s.img;s.keep=s.keep!==false;s.note=s.note||''}try{localStorage.removeItem(KEY)}catch(e){}setTitle();render();$('msg').textContent='Back to the plan as it was sent.'});

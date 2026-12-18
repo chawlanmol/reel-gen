@@ -4,9 +4,6 @@
 set -e
 cd "$(dirname "$0")"
 command -v ffmpeg >/dev/null || { echo "Install ffmpeg first (brew install ffmpeg)"; exit 1; }
-# 4K and true HDR colour need zscale: Homebrew's ffmpeg-full (keg-only; common.py finds it)
-[ -x /opt/homebrew/opt/ffmpeg-full/bin/ffmpeg ] || [ -x /usr/local/opt/ffmpeg-full/bin/ffmpeg ] || \
-  echo "For 4K reels with correct HDR colour: brew install ffmpeg-full (then brew upgrade ffmpeg)"
 if command -v uv >/dev/null; then
   [ -d .venv ] || uv venv .venv --python 3.12
   uv pip install --python .venv/bin/python -r requirements.txt

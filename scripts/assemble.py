@@ -13,7 +13,7 @@ with "Use audio". A --music export is still useful as a private preview to check
 import numpy as np
 import argparse, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(__file__))
-from common import FPS, load, run, brand, dims, probe, has_audio, quality
+from common import FPS, load, run, brand, dims, probe, has_audio
 
 def audio_graph(plan, shots, first_input, music, music_start, total):
     """Inputs and filters for the sound: original clip audio placed on its shot, plus ducked music."""
@@ -22,7 +22,7 @@ def audio_graph(plan, shots, first_input, music, music_start, total):
     inputs, fc, origs, k = [], [], [], first_input
     for m in shots:
         s = by_id.get(m["id"], {})
-        if s.get("audio") != "original" or s.get("ramp"): continue     # a speed-ramped shot's sound can't follow it
+        if s.get("audio") != "original": continue
         info = probe(s["file"])
         if info["photo"] or not has_audio(s["file"]): continue
         sp = float(s.get("speed", 1.0)); D = (m["n"] + m["tail"]) / FPS; dur = m["n"] / FPS + 0.08
@@ -58,16 +58,14 @@ def main():
     ap.add_argument("--music", action="store_true", help="mix in the plan's music (reference song) too")
     ap.add_argument("--audio"); ap.add_argument("--audio-start", type=float, default=0.0)
     ap.add_argument("--check")
-    ap.add_argument("--master", help="also write a ProRes 422 HQ master (.mov) for further editing")
     a = ap.parse_args()
     plan = load(a.plan); man = load(os.path.join(a.work, "manifest.json"))
     shots = man["shots"]
     title = plan.get("title") or {}
-    Q = quality(plan); PIX = Q["pix"]
     inputs, fc = [], []
     for i, s in enumerate(shots):
         inputs += ["-i", s["path"]]
-        fc.append(f"[{i}:v]fps={FPS},settb=1/{FPS},format={PIX},setsar=1[v{i}]")
+        fc.append(f"[{i}:v]fps={FPS},settb=1/{FPS},format=yuv420p,setsar=1[v{i}]")
     acc, acc_len = "v0", shots[0]["n"] + shots[0]["tail"]
     for i in range(1, len(shots)):
         prev, cur = shots[i - 1], shots[i]
@@ -82,33 +80,18 @@ def main():
         acc = out
     vout = acc
     tmpdir = tempfile.mkdtemp()
-
-    def overlay(im, name, en=""):
-        """Lay a transparent PIL image over the reel. Cropped to what it draws and decoded once (looped in
-        memory): a full-frame 4K PNG re-read every frame made overlays the slowest part of a 4K render."""
-        nonlocal vout
-        bb = im.getbbox()
-        if not bb: return
-        x0, y0 = bb[0] // 2 * 2, bb[1] // 2 * 2
-        x1, y1 = min(im.width, x0 + (bb[2] - x0 + 1) // 2 * 2), min(im.height, y0 + (bb[3] - y0 + 1) // 2 * 2)
-        png = os.path.join(tmpdir, name + ".png"); im.crop((x0, y0, x1, y1)).save(png)
-        idx = inputs.count("-i"); inputs.extend(["-i", png])
-        fc.append(f"[{idx}:v]format=rgba,loop=loop=-1:size=1:start=0,setpts=N/{FPS}/TB[i_{name}]")
-        fc.append(f"[{vout}][i_{name}]overlay={x0}:{y0}:shortest=1:format=auto{en}[o_{name}]")
-        vout = f"o_{name}"
-    # the reel-wide finish (film LUT, halation, bloom, vignette, grain): after the shots, under the text
-    import cine
-    if cine.finish_spec(plan):
-        W, H = dims(plan)[:2]
-        ffc, _ = cine.finish_chain(plan, W, H, PIX, vout, "vfin")
-        fc += ffc; vout = "vfin"
     if title.get("line1") or title.get("line2"):
         import title as T
+        png = os.path.join(tmpdir, "title.png")
         W, H = dims(plan)[:2]
-        im = T.make(title.get("line1", ""), title.get("line2", ""), title.get("pos", "top"), W, H, brand(plan).get("title"))
+        T.make(title.get("line1", ""), title.get("line2", ""), title.get("pos", "top"), W, H,
+               brand(plan).get("title")).save(png)
+        k = len(shots)
+        inputs += ["-loop", "1", "-framerate", str(FPS), "-i", png]
         # title.start (seconds): hold the title back, e.g. while an opening shot reveals the name itself
         en = f":enable='gte(t,{float(title['start']):.3f})'" if float(title.get("start") or 0) > 0 else ""
-        overlay(im, "title", en)
+        fc.append(f"[{vout}][{k}:v]overlay=0:0:shortest=1:format=auto{en},format=yuv420p[vt]")
+        vout = "vt"
     # on-screen texts copied from the reference: shown, or typed on letter by letter on their ticks
     for j, tx in enumerate(plan.get("texts") or []):
         import title as T
@@ -116,28 +99,18 @@ def main():
         st, en = float(tx["start"]), float(tx["end"])
         n = sum(ch.isalnum() for ch in tx["text"])
         steps = [(st, en, None)]
-        if tx.get("anim") == "word-on":
-            # kinetic caption: one word more on each tick (or evenly over the first half of its time)
-            words = tx["text"].split()
-            tk = [float(x) for x in tx.get("ticks") or []] or [st + (en - st) * 0.5 * i / max(1, len(words)) for i in range(len(words))]
-            cnt, ends = 0, []
-            for w_ in words: cnt += sum(ch.isalnum() for ch in w_); ends.append(cnt)
-            m = min(len(tk), len(ends))
-            if m < len(ends): ends = ends[:m - 1] + [ends[-1]] if m else [ends[-1]]
-            steps = [(tk[k], tk[k + 1] if k + 1 < len(ends) else en, ends[k]) for k in range(len(ends))]
-        elif tx.get("anim") == "type-on" and tx.get("ticks"):
+        if tx.get("anim") == "type-on" and tx.get("ticks"):
             tk = [float(x) for x in tx["ticks"]]
             per = np.array_split(np.arange(n), len(tk)) if n >= len(tk) else [np.array([i]) for i in range(n)]
             ends = [int(p[-1]) + 1 for p in per if len(p)]
             steps = [(tk[k], tk[k + 1] if k + 1 < len(ends) else en, ends[k]) for k in range(len(ends))]
         for k, (a0, a1, upto) in enumerate(steps):
-            overlay(T.text_image(tx, W, H, upto), f"tx{j}_{k}", f":enable='between(t,{a0:.3f},{a1 - 0.001:.3f})'")
-    # SEO keywords: faint text in the strip Instagram's caption UI covers, the whole reel (seo.py)
-    if (plan.get("seo") or {}).get("keywords"):
-        import seo
-        W, H = dims(plan)[:2]
-        overlay(seo.image(seo.spec(plan, brand(plan)), W, H), "seo")
-    fc.append(f"[{vout}]format={PIX}[vdone]"); vout = "vdone"
+            png = os.path.join(tmpdir, f"text{j}_{k}.png")
+            T.text_image(tx, W, H, upto).save(png)
+            idx = inputs.count("-i")
+            inputs += ["-loop", "1", "-framerate", str(FPS), "-i", png]
+            fc.append(f"[{vout}][{idx}:v]overlay=0:0:shortest=1:format=auto:enable='between(t,{a0:.3f},{a1 - 0.001:.3f})',format=yuv420p[tx{j}_{k}]")
+            vout = f"tx{j}_{k}"
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y"] + inputs
     maps = ["-map", f"[{vout}]"]
     mu = plan.get("music") or {}
@@ -150,14 +123,8 @@ def main():
     else:
         maps += ["-an"]
     tmp_out = a.out[:-4] + "_tmp.mp4"
-    outs = []
-    if a.master:     # one pass, two files: the posting MP4 and a ProRes master
-        fc.append(f"[{vout}]split[vpost][vmaster]"); maps[1] = "[vpost]"
-        outs = ["-map", "[vmaster]"] + (["-map", maps[maps.index("-map", 2) + 1]] if maps.count("-map") > 1 else []) + \
-               ["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le",
-                "-frames:v", str(man["frames"]), "-r", str(FPS), a.master]
-    cmd += ["-filter_complex", ";".join(fc)] + maps + ["-frames:v", str(man["frames"]), "-r", str(FPS)] + Q["final"] + \
-           ["-movflags", "+faststart", tmp_out] + outs
+    cmd += ["-filter_complex", ";".join(fc)] + maps + ["-frames:v", str(man["frames"]), "-r", str(FPS), "-c:v", "libx264",
+            "-preset", "slow", "-crf", "16", "-pix_fmt", "yuv420p", "-movflags", "+faststart", tmp_out]
     r = run(cmd)
     if r.returncode != 0:
         print("FAILED:", r.stderr[-1500:]); sys.exit(1)
