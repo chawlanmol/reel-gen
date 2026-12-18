@@ -6,6 +6,10 @@ REPO="${0:A:h:h}"
 export PATH="/opt/homebrew/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 DAY=$(date +%F); BASE="$HOME/reels/weekly"; mkdir -p "$BASE/logs" "$BASE/footage"
 exec >>"$BASE/logs/$DAY.log" 2>&1
+# keep the Mac awake for the whole run: the Drive wait and download too, not only the Claude step
+# (a run started at 03:35 on battery slept until someone opened the Mac). -s holds only on mains power.
+caffeinate -is -w $$ &
+pmset -g batt | grep -q "AC Power" || echo "=== on battery: plug the Mac in, or it may sleep (lid closed) and stall the run"
 # one run at a time: the lock is the only check (the run itself must not look for other runs)
 LOCK="$BASE/.lock"
 if ! mkdir "$LOCK" 2>/dev/null; then
