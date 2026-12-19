@@ -28,6 +28,9 @@ story.json:
 in/out: where the action starts and where it is COMPLETE (seconds in the clip; photos 0/0).
 optional: true for steps that can be dropped when the reference has fewer shots than steps.
 why_order: required when a step comes before a step that was filmed earlier.
+sound: true when the step's action itself makes the sound worth hearing (a pour, a grind, a bag's crinkle, drips);
+       false for set-ups, close-ups and turned mugs, where the clip only hears the room. Only sound: true steps keep
+       their own sound (Coffee ASMR); autoplan then also mutes steady background noise and cleans a noisy room.
 """
 import argparse, datetime as dt, json, os, subprocess, sys
 sys.path.insert(0, os.path.dirname(__file__))

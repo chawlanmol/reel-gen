@@ -300,6 +300,10 @@ def main():
             cat = seg.get("category", "")
             used_scene.update((g["clip"], g["scene"]) for g in segs if g["file"] == f)
             audio = "original" if pre.get("audio") == "original" and cat in (pre.get("asmr") or []) else "mute"
+            # the story says which steps make a sound (a pour, a grind, a bag's crinkle, drips): its word wins over
+            # the guessed category, so a still set-up shot doesn't play the room around it
+            if stp.get("sound") is not None and pre.get("audio") == "original":
+                audio = "original" if stp["sound"] else "mute"
             shots.append(dict(id=f"s{i + 1}", label=stp["what"] + (" (continues)" if part else ""), step=stp["what"], file=f,
                               **{"in": t_in}, beats=slots[i]["beats"], speed=sp, motion="static", look=prof.get("look", "calm"),
                               transition="cut", audio=audio, keep=True, info=f"story step · {sp:g}x", _drop=i in drop_slots))
@@ -311,6 +315,23 @@ def main():
                     if sign: shots[-1]["in"] = sign[1]["time"]
                 copy_style(shots[-1], rshots, i, sign, seg or {"stability": 1}, slots[i]["beats"] * beat, beat)
                 if not sign: shots[-1]["label"] = stp["what"] + (" (continues)" if part else "")
+    # own sound only where it's the action, not the room: a loud background with nothing rising out of it (a
+    # balcony's wind, a fan) is muted; a background still loud enough to hear gets cleaned (assemble.py)
+    from common import beat_time, sound_floor, NOISY_FLOOR, STEADY_GAP, CLEAN_FROM
+    clk = {"beat": beat, "beat_times": rel if style == "reference" and rshots else []}
+    b_ = 0.0
+    for s in shots:
+        d = beat_time(clk, b_ + s["beats"]) - beat_time(clk, b_); b_ += s["beats"]
+        if s.get("audio") != "original": continue
+        fg = sound_floor(s["file"], float(s["in"]), d * float(s.get("speed", 1)))
+        if not fg: continue
+        floor, gap = fg
+        s["sound_floor"] = round(floor, 1)
+        if floor > NOISY_FLOOR and gap < STEADY_GAP:
+            s["audio"] = "mute"
+            s["info"] = (s.get("info", "") + f" · muted: steady background noise ({floor:.0f} dB, nothing over it)").strip(" ·")
+        elif floor > CLEAN_FROM:
+            s["denoise"] = round(floor + 2, 1)
     for i, s in enumerate(shots):              # the cut INTO a drop gets the drop transition (brand style only)
         if s.pop("_drop") and i > 0 and style == "brand": shots[i - 1]["transition"] = prof.get("drop_transition", "flash")
     if style == "reference":

@@ -56,6 +56,10 @@ clip and the seconds where the action starts and where it is complete. Filming o
 logic wins over it (a retake, a shot grabbed later): a step that goes against filming order needs `why_order`.
 Leave out what breaks the story (a second, different drink; a finished drink followed by an empty glass;
 near-identical shots; clips under 2 s with no action) and say why in `notes`. The last step is the `payoff`.
+Mark each step `"sound": true` only when its action makes the sound (pour, grind, crinkle, drips); set-ups and
+close-ups get `false`, since the clip hears only the room there. `autoplan.py` keeps a shot's own sound only on
+`sound: true` steps, mutes it where the background is loud (over -44 dB) with nothing rising 12 dB over it (balcony
+wind, a fan), and has `assemble.py` take the noise down where the background is loud but the action stands out.
 `$PY scripts/story.py check --work WORK` must pass, then re-run `autoplan.py`: it fills the reference's shots
 in story order, gives long actions the long shots, keeps every action whole (slowed, or up to 1.5× faster;
 if still too long the start is cut and the completion kept), and puts an effect on a shot only where it fits.
@@ -155,4 +159,8 @@ Then update history.json, and commit the scout report to main and push.
 - The first auto run ordered shots by guessed category (packaging, grinding, pouring...) and by which clip suited
   an effect: the finale opened the reel, a bag was shown, ground, then opened, an empty glass came after a
   finished drink, and actions were cut mid-way. Now the story (story.py) decides the order and keeps actions whole.
+- SmglrBeans (2026-12-19) played balcony wind and a room's birds and voices as "ASMR": the clips were labelled
+  grinding/pouring, but the mic heard mostly the background (-36 to -43 dB, nothing over it), and still set-up
+  shots kept the room's sound. The 16 Dec reel sounded right because its room was quiet (-46 to -50 dB). Now the
+  story says which steps make a sound, steady noise is muted and a noisy room is cleaned (`common.sound_floor`).
 - A text reveal needs the lettering lifted off the wall: the wall is the dominant colour around it, fitted as a smooth surface; overlapping text boxes give the letters to the smaller (inner) box.

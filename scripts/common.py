@@ -195,3 +195,23 @@ def look_filter(name, plan, stats=None):
 def has_audio(path):
     r = run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", path])
     return bool(r.stdout.strip())
+
+# A shot's own sound is worth keeping when the room is quiet and the action stands out of it. Measured on the
+# footage that made Hot_and_Bitter_2026-12-16 (kept: floors -46 to -50 dB) and SmglrBeans (balcony and fan
+# noise at -36 to -43 dB with nothing over it, played as "ASMR").
+NOISY_FLOOR = -44.0     # dBFS: a background louder than this is noise you hear
+STEADY_GAP = 12.0       # dB: ... and if nothing rises this far above it, the shot is only that noise
+CLEAN_FROM = -44.0      # dBFS: backgrounds louder than this get the noise taken down (assemble.py); the 16 Dec clips (-45 to -50) are left as they are
+
+def sound_floor(path, t0, dur):
+    """(floor, gap) of path's sound in [t0, t0+dur]: floor = the quiet level (20th percentile of 16 ms frames,
+    dBFS), gap = how far its loudest moments (98th percentile) rise above it. None when there's no sound."""
+    import numpy as np
+    r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{max(0.0, t0):.3f}", "-t", f"{dur:.3f}", "-i", path,
+                        "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], capture_output=True)
+    y = np.frombuffer(r.stdout or b"", np.float32).astype(np.float64)
+    if len(y) < 4096: return None
+    fr = np.lib.stride_tricks.sliding_window_view(y, 1024)[::256]
+    db = 20 * np.log10(np.sqrt((fr ** 2).mean(1)) + 1e-9)
+    floor = float(np.percentile(db, 20))
+    return floor, float(np.percentile(db, 98)) - floor

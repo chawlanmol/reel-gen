@@ -28,7 +28,13 @@ def audio_graph(plan, shots, first_input, music, music_start, total):
         sp = float(s.get("speed", 1.0)); D = (m["n"] + m["tail"]) / FPS; dur = m["n"] / FPS + 0.08
         start = float(s.get("in", 0))
         if start + D * sp > info["duration"] + 0.02: start = max(0.0, info["duration"] - D * sp - 0.02)  # as render.py
-        inputs += ["-ss", f"{start:.3f}", "-t", f"{dur * sp + 0.2:.3f}", "-i", s["file"]]
+        # a noisy background (autoplan set "denoise" to the clip's noise level): take the noise down, the action
+        # stays as loud; the denoiser listens to a second before the shot first so it starts the shot already clean
+        dn = s.get("denoise")
+        pre = min(1.0, start) if dn is not None else 0.0
+        inputs += ["-ss", f"{start - pre:.3f}", "-t", f"{dur * sp + 0.2 + pre:.3f}", "-i", s["file"]]
+        clean = (f"highpass=f=100,afftdn=nr=20:nf={max(-80.0, min(-20.0, float(dn))):.1f}:tn=1,"
+                 f"atrim=start={pre:.3f},asetpts=PTS-STARTPTS,") if dn is not None else ""
         ms = round(m["start"] / FPS * 1000)
         # where the same action carries on across a cut (same clip, picking up where this one stops), the sound
         # flows straight through: no fade, and it runs to the cut exactly instead of overlapping the next part
@@ -42,7 +48,7 @@ def audio_graph(plan, shots, first_input, music, music_start, total):
         if cont_out: dur = m["n"] / FPS
         fade = ("" if cont_in else "afade=t=in:d=0.03,") + \
                ("" if cont_out else f"afade=t=out:st={max(0, dur - 0.08):.3f}:d=0.08,")
-        fc.append(f"[{k}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,atempo={sp:.4f},atrim=0:{dur:.3f},"
+        fc.append(f"[{k}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,{clean}atempo={sp:.4f},atrim=0:{dur:.3f},"
                   f"{fade}adelay={ms}:all=1,"
                   f"volume={float(av.get('original_volume', 1.0)):.2f}[o{len(origs)}]")
         origs.append(f"[o{len(origs)}]"); k += 1
