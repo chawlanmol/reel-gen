@@ -38,6 +38,8 @@ It runs, in order (each script also works alone):
   - the reel's colour (grade);
   - `reference_strips.jpg`: every shot's first 1.6 s at 10 fps, one row per shot.
   It prints all of this as a list. If the download fails, add `--cookies-from-browser chrome` or use a screen recording.
+  Cuts the reader misses (a jump cut inside a locked-off shot, a cut hidden by fast hand motion): check the
+  strips frame by frame, then re-run with `--cuts 6.7,7.1,...` so they get the same style reading as found ones.
 - `analyze.py`: dedupes, splits clips into scenes (PySceneDetect), scores every ~3 s window for sharpness, exposure, stability and composition (OpenCV), rejects blurry/shaky/badly exposed windows and near-duplicates, and labels each one (grinding, brewing, pouring, final reveal…). Cached per clip.
 - `autoplan.py` (`--style reference`, the default with a reference): one slot per reference shot with its **exact** length, so the reel runs on the reference's own clock (the song plays from 0, as it does there). Each slot copies its shot's transition, camera move, the reference's colour (`look: reference`) and its effects with their timing: a text reveal goes on the footage with the biggest readable lettering (OCR finds the user's own sign; if there is none it becomes a typed-on caption of their name in the same place), slabs, punch-ins and tone jumps go on the slot's footage, and a match cut continues the previous shot's footage in its new look. The preset only decides which footage goes where. `--style brand` is the old behaviour (profile look, push-in, drop flash, brand title). ASMR shots keep their own sound. Spares are added unkept.
 - `storyboard.py`: the page.
@@ -59,6 +61,9 @@ near-identical shots; clips under 2 s with no action) and say why in `notes`. Th
 `$PY scripts/story.py check --work WORK` must pass, then re-run `autoplan.py`: it fills the reference's shots
 in story order, gives long actions the long shots, keeps every action whole (slowed, or up to 1.5× faster;
 if still too long the start is cut and the completion kept), and puts an effect on a shot only where it fits.
+To copy the reference's structure exactly, give every step `"shots": N` (how many reference shots it takes: a
+quick montage of cuts for the set-up, the long holds for the brew), and if the reference opens on a hook (a
+moment from the end, with the title), make that the first step with `why_order`.
 
 After rendering, `$PY scripts/story.py verify --work WORK --video <reel>.mp4` and read `WORK/story/final_N.jpg`:
 each shot must show its step with the action complete, nothing may be used before it exists or appear undone
@@ -88,7 +93,17 @@ $PY scripts/assemble.py WORK/plan.json --work WORK --out WORK/<Project>_reel_vN.
 ```
 Only changed shots re-render. Slow motion on 24/30 fps footage is motion-interpolated and takes longer. Read `check.jpg` before sending. Send the MP4 with a one-line summary, and update the storyboard.
 
-Sound: shots with `"audio": "original"` keep their own sound (grinder, pour) in the file. `--music` also mixes the reference song, offset so its beats land on the cuts and ducked under ASMR sounds: use that for a **private preview** to check the sync, or for music the user owns. `--audio FILE` mixes any other owned or royalty-free track.
+Sound (the ASMR): a phone's mic hears the room (wind, traffic, voices) as loudly as the coffee, so the story names
+each step's sound (`"sound": "pour"`, see `story.py`) and the reel gets clean recorded ones from the skill's own
+library, `sounds/` (CC0 recordings, credited in `sounds/CREDITS.md`; kinds and how each behaves in
+`sounds/library.json`), with every clip's own sound muted. `sfx.py` lays them on the actions: continuous sounds
+(pour, drips, beans, grounds) from where the action starts to where it ends, straight through cuts where it
+continues and never sped up with the picture; motion sounds (bag crinkle, swirl) louder as the picture moves;
+one-off hits (sip) on their second. `assemble.py` mixes it in; `$PY scripts/sfx.py WORK/plan.json --work WORK`
+prints where each sound sits, to check against the picture. Add a new kind to the library (a clean, CC0 or
+otherwise free-for-commercial-use recording, its credit, and its line in `library.json`) rather than leaving an
+action silent with a wrong sound. Plans without story sounds keep the old behaviour: shots with
+`"audio": "original"` keep their own sound. `--music` also mixes the reference song, offset so its beats land on the cuts and ducked under ASMR sounds: use that for a **private preview** to check the sync, or for music the user owns. `--audio FILE` mixes any other owned or royalty-free track.
 
 ### 7. Music
 Never put a commercial song into a reel they post: Instagram mutes reels with uploaded copyrighted audio. Send the version without `--music` for posting, and tell the user: open the reference reel, tap the audio name, **Use audio**, pick this video, and set the song start to the plan's `music.start` (0 for a reference-style plan: the song starts where the reference's does, so every effect lands on its tick).
@@ -155,4 +170,12 @@ Then update history.json, and commit the scout report to main and push.
 - The first auto run ordered shots by guessed category (packaging, grinding, pouring...) and by which clip suited
   an effect: the finale opened the reel, a bag was shown, ground, then opened, an empty glass came after a
   finished drink, and actions were cut mid-way. Now the story (story.py) decides the order and keeps actions whole.
+- SmglrBeans (2026-12-19) took many rounds: the reference's montage cuts all sit in front of the same window, so
+  the reader found 7 of 28 shots and called the rest "match cuts" (copied as zoom/brightness jumps: flicker); the
+  story planner measured shots on an average beat while the reel runs on the real beats (the picture jumped
+  back); and the clips' own sound was balcony wind and voices played as "ASMR". Now: a one-frame spike that
+  doesn't come back is a cut (`reference.py`), `--cuts` adds what's still missed, match-tone is kept only where
+  one clip continues, slot lengths come from the real clock, and the ASMR comes from the sound library.
+- On-screen text over a light background: give it `"stroke"` (outline colour) so white lettering stays readable;
+  italic fonts are `poppins:600i`.
 - A text reveal needs the lettering lifted off the wall: the wall is the dominant colour around it, fitted as a smooth surface; overlapping text boxes give the letters to the smaller (inner) box.

@@ -15,8 +15,9 @@ import argparse, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(__file__))
 from common import FPS, load, run, brand, dims, probe, has_audio
 
-def audio_graph(plan, shots, first_input, music, music_start, total):
-    """Inputs and filters for the sound: original clip audio placed on its shot, plus ducked music."""
+def audio_graph(plan, shots, first_input, music, music_start, total, work=None):
+    """Inputs and filters for the sound: original clip audio placed on its shot, the ASMR layer (sfx.py) where the
+    story names its sounds, plus ducked music."""
     by_id = {s["id"]: s for s in plan["shots"]}
     av = brand(plan).get("audio", {})
     inputs, fc, origs, k = [], [], [], first_input
@@ -34,6 +35,13 @@ def audio_graph(plan, shots, first_input, music, music_start, total):
                   f"afade=t=in:d=0.03,afade=t=out:st={max(0, dur - 0.08):.3f}:d=0.08,adelay={ms}:all=1,"
                   f"volume={float(av.get('original_volume', 1.0)):.2f}[o{len(origs)}]")
         origs.append(f"[o{len(origs)}]"); k += 1
+    if work and any(s.get("sfx") for s in plan["shots"] if s.get("keep", True)):
+        import sfx
+        asmr = sfx.build(plan, shots, work)
+        if asmr:
+            inputs += ["-i", asmr]
+            fc.append(f"[{k}:a]aresample=48000,aformat=channel_layouts=stereo[o{len(origs)}]")
+            origs.append(f"[o{len(origs)}]"); k += 1
     parts = []
     if origs:   # a silent track from 0 to the end anchors the mix, so every sound sits exactly on its shot
         fc.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{total:.3f}[base]")
@@ -116,7 +124,7 @@ def main():
     mu = plan.get("music") or {}
     music, mstart = (a.audio, a.audio_start) if a.audio else \
                     ((mu.get("file"), float(mu.get("start", 0))) if a.music and mu.get("file") else (None, 0))
-    ain, afc, aout = audio_graph(plan, shots, inputs.count("-i"), music, mstart, man["frames"] / FPS)
+    ain, afc, aout = audio_graph(plan, shots, inputs.count("-i"), music, mstart, man["frames"] / FPS, a.work)
     if aout:
         cmd += ain; fc += afc
         maps += ["-map", f"[{aout}]", "-c:a", "aac", "-b:a", "192k"]

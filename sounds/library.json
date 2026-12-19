@@ -1,0 +1,82 @@
+{
+ "_about": "Kinds of ASMR sound a story step can name (\"sound\": kind). mode: continuous = plays for the whole action, straight across cuts where it continues; motion = loudness follows how much the picture moves; once = one hit at the step's sound_at. gain_db sets the balance between kinds (files are all matched to the same loudness).",
+ "pour": {
+  "mode": "continuous",
+  "gain_db": 0,
+  "files": [
+   "pour_173930.m4a",
+   "pour_213737.m4a"
+  ],
+  "fade_in": 0.12,
+  "fade_out": 0.3
+ },
+ "beans": {
+  "mode": "continuous",
+  "gain_db": -3,
+  "files": [
+   "beans_539319.m4a"
+  ],
+  "fade_in": 0.1,
+  "fade_out": 0.25
+ },
+ "grounds": {
+  "mode": "continuous",
+  "gain_db": -4,
+  "files": [
+   "grounds_353507.m4a"
+  ],
+  "fade_in": 0.08,
+  "fade_out": 0.25
+ },
+ "drip": {
+  "mode": "continuous",
+  "gain_db": -5,
+  "files": [
+   "drip_353175.m4a"
+  ],
+  "fade_in": 0.3,
+  "fade_out": 0.4
+ },
+ "mugpour": {
+  "mode": "continuous",
+  "gain_db": 0,
+  "files": [
+   "mugpour_658711.m4a"
+  ],
+  "fade_in": 0.1,
+  "fade_out": 0.3
+ },
+ "bag": {
+  "mode": "motion",
+  "gain_db": -3,
+  "files": [
+   "bag_545532.m4a"
+  ],
+  "fade_in": 0.05,
+  "fade_out": 0.2
+ },
+ "swirl": {
+  "mode": "motion",
+  "gain_db": -2,
+  "files": [
+   "swirl_593790.m4a",
+   "swirl_740321.m4a"
+  ],
+  "fade_in": 0.08,
+  "fade_out": 0.3
+ },
+ "sip": {
+  "mode": "once",
+  "gain_db": -3,
+  "files": [
+   "sip_447388.m4a"
+  ]
+ },
+ "clink": {
+  "mode": "once",
+  "gain_db": -8,
+  "files": [
+   "clink_368613.m4a"
+  ]
+ }
+}

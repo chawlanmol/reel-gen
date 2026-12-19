@@ -28,6 +28,13 @@ story.json:
 in/out: where the action starts and where it is COMPLETE (seconds in the clip; photos 0/0).
 optional: true for steps that can be dropped when the reference has fewer shots than steps.
 why_order: required when a step comes before a step that was filmed earlier.
+shots: optional, how many of the reference's shots the step takes (all steps or none; they must add up to the
+       reference's shot count): puts each action on the reference shots that show the same kind of moment.
+sound: optional, the ASMR this step makes, a kind from sounds/library.json (pour, drip, beans, grounds, mugpour,
+       bag, swirl, sip, clink). When any step names one, every clip's own sound is muted and sfx.py lays clean
+       recorded sounds on the actions. Name one only where the picture shows what makes it (no grinding sound on
+       a grinder nobody turns). sound_span: [from, to] seconds in the clip where it's heard (only while the kettle
+       pours); sound_at: the second of a one-off hit (sip, clink).
 """
 import argparse, datetime as dt, json, os, subprocess, sys
 sys.path.insert(0, os.path.dirname(__file__))
@@ -147,8 +154,10 @@ def check(work):
                 bad.append(f"step {i}: in/out {s.get('in')}–{s.get('out')} outside the clip (0–{c['duration']:.2f}s)")
         taken.append((c["taken"] or "", float(s.get("in", 0))))
     for i in range(1, len(steps)):
-        if taken[i] and any(taken[j] and taken[j] > taken[i] for j in range(i)) and not steps[i - 1].get("why_order") \
-                and not steps[i].get("why_order"):
+        # a step placed out of filming order on purpose (with why_order, e.g. an opening hook from the end of
+        # the process) doesn't count against the steps after it
+        if taken[i] and any(taken[j] and taken[j] > taken[i] and not steps[j].get("why_order") for j in range(i)) \
+                and not steps[i - 1].get("why_order") and not steps[i].get("why_order"):
             bad.append(f"step {i + 1} ({steps[i]['what']}) was filmed before an earlier step: add why_order, or reorder")
     if not any(s.get("payoff") for s in steps): bad.append("no step is marked payoff (the last shot should be the finished result)")
     elif not steps[-1].get("payoff"): bad.append("the payoff step should be last")

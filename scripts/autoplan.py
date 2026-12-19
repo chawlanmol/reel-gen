@@ -163,6 +163,13 @@ def story_plan(steps, slot_secs, segs, beat):
     for j in range(n, 0, -1):
         b_ = cut[j][e]; groups.append(list(range(b_, e))); e = b_
     groups.reverse()
+    # a story can say how many of the reference's shots each step takes ("shots": 3), to put each action on the
+    # reference shots that show the same kind of moment (its montage of quick cuts, its long brew hold)
+    if all(s.get("shots") for s in steps):
+        if sum(int(s["shots"]) for s in steps) != M:
+            sys.exit(f"story steps take {sum(int(s['shots']) for s in steps)} shots but the reference has {M}")
+        groups, k = [], 0
+        for s in steps: groups.append(list(range(k, k + int(s["shots"])))); k += int(s["shots"])
     def alloc(): return groups
     out = []
     for j, idx in enumerate(alloc()):
@@ -170,9 +177,13 @@ def story_plan(steps, slot_secs, segs, beat):
         if s["_photo"]:
             for part, i in enumerate(idx): out.append((s, i, s["_file"], 0.0, 1, part))
             continue
-        dur, a0, a1 = s["_duration"], float(s["in"]), float(s["out"])
+        # iPhone clips' video often ends a few frames before the file does: keep clear of the end, or render.py
+        # pulls the shot earlier and a continuing shot repeats the end of the one before
+        dur, a0, a1 = s["_duration"] - 0.15, float(s["in"]), float(s["out"])
         r = (a1 - a0) / T
         sp = next((x for x in SPEEDS if x >= r - 1e-6 and x <= 1.5), 1.5)
+        while T * sp > dur and any(x < sp for x in SPEEDS):   # the clip must cover its shots at this speed
+            sp = max(x for x in SPEEDS if x < sp)
         need = T * sp
         if need >= a1 - a0: start = a0 - (need - (a1 - a0)) / 2       # room to spare: a little lead-in and hold
         else: start = a1 - need                                         # too long even at 2x: keep the completion
@@ -247,7 +258,16 @@ def main():
             if c["photo"]:          # photos are planned by their JPG (the canvas filter can't read HEIC)
                 x["_file"] = next((g["file"] for g in segs if os.path.splitext(os.path.basename(g["file"]))[0]
                                    == os.path.splitext(c["name"])[0]), c["path"])
-        story = story_plan(st["steps"], [sl["beats"] * beat for sl in slots], segs, beat)
+        # each slot's real length on screen: the reel is cut on the song's real beat times (common.grid), which
+        # drift from a steady grid and stretch before the first beat, so beats * beat would misplace the in-point
+        # of every shot that continues an action (the picture jumped back and the sound no longer matched it)
+        from common import beat_time
+        clock = {"beat": beat, "beat_times": rel if style == "reference" and rshots else []}
+        edges = [0.0]
+        for sl in slots: edges.append(edges[-1] + sl["beats"])
+        secs = [round(beat_time(clock, edges[k + 1]) * 30) / 30 - round(beat_time(clock, edges[k]) * 30) / 30
+                for k in range(len(slots))]
+        story = story_plan(st["steps"], secs, segs, beat)
         forced = {}
     b = 0.0
     for i, sl in enumerate(slots if story is None else []):
@@ -287,9 +307,18 @@ def main():
             cat = seg.get("category", "")
             used_scene.update((g["clip"], g["scene"]) for g in segs if g["file"] == f)
             audio = "original" if pre.get("audio") == "original" and cat in (pre.get("asmr") or []) else "mute"
+            sfx = None
+            if any(x.get("sound") for x in st["steps"]):
+                # the story names the ASMR: clean recorded sounds (sfx.py) laid on the actions, and every clip's own
+                # sound muted (a phone mic hears the room: wind, voices, traffic, not the pour)
+                audio = "mute"
+                if stp.get("sound"):
+                    sfx = {k: v for k, v in dict(kind=stp["sound"], span=stp.get("sound_span"), at=stp.get("sound_at")).items()
+                           if v is not None}
             shots.append(dict(id=f"s{i + 1}", label=stp["what"] + (" (continues)" if part else ""), step=stp["what"], file=f,
                               **{"in": t_in}, beats=slots[i]["beats"], speed=sp, motion="static", look=prof.get("look", "calm"),
-                              transition="cut", audio=audio, keep=True, info=f"story step · {sp:g}x", _drop=i in drop_slots))
+                              transition="cut", audio=audio, keep=True, info=f"story step · {sp:g}x", _drop=i in drop_slots,
+                              **({"sfx": sfx} if sfx else {})))
             if style == "reference" and i < len(rshots):
                 sign = None
                 if any(e["type"] == "text-reveal" for e in rshots[i].get("effects") or []):
@@ -298,6 +327,14 @@ def main():
                     if sign: shots[-1]["in"] = sign[1]["time"]
                 copy_style(shots[-1], rshots, i, sign, seg or {"stability": 1}, slots[i]["beats"] * beat, beat)
                 if not sign: shots[-1]["label"] = stp["what"] + (" (continues)" if part else "")
+    if story is not None:
+        # a match cut's look jump (lights on, a zoom) belongs to one continuing picture; between two different clips
+        # it is only a flicker (a same-backdrop montage reads as "same place" in the reference)
+        for i, s in enumerate(shots):
+            eff = s.get("effect") or []
+            if any(e["type"] == "match-tone" for e in eff) and (i == 0 or shots[i - 1]["file"] != s["file"]):
+                s["effect"] = [e for e in eff if e["type"] != "match-tone"]
+                if not s["effect"]: s.pop("effect")
     for i, s in enumerate(shots):              # the cut INTO a drop gets the drop transition (brand style only)
         if s.pop("_drop") and i > 0 and style == "brand": shots[i - 1]["transition"] = prof.get("drop_transition", "flash")
     if style == "reference":

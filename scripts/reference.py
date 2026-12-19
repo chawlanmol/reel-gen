@@ -73,7 +73,7 @@ def frames(video, fps, w, h, vf_extra=""):
                           "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
     return np.frombuffer(raw, np.uint8).reshape(-1, h, w, 3)
 
-def cuts(video, dur, beat_times=()):
+def cuts(video, dur, beat_times=(), extra=()):
     """Shot boundaries in seconds. Hard cuts AND dissolves: each frame is compared with the one
     0.27 s before, and a cut is a clear peak over the local level. Cuts near a beat snap to it."""
     import cv2
@@ -98,11 +98,26 @@ def cuts(video, dur, beat_times=()):
     def same_picture(i):         # a light/tone change keeps the picture's edges; a cut doesn't
         a, b = gs[i - 1], gs[i]
         return a.std() > 2 and b.std() > 2 and style.same_structure(a, b) > 0.6
-    hard = [i / 30 for i in range(1, len(hs)) if 0.5 * np.abs(hs[i] - hs[i - 1]).sum() > 0.3 and not same_picture(i)]
+    # same-colour cuts (same backdrop, only the subject changes) barely move the histogram: a one-frame spike in
+    # pixel difference, far over the shot's own motion, that also changes the picture's structure is a cut too,
+    # unless the picture comes back to an earlier state (a sign blinking, lights flickering: not a cut)
+    gd = np.zeros(len(gs))
+    gd[1:] = [np.abs(gs[i].astype(np.float32) - gs[i - 1]).mean() for i in range(1, len(gs))]
+    def comes_back(i):
+        a, b = gs[i - 1].astype(np.float32), gs[i].astype(np.float32)
+        near = lambda x, y: np.abs(gs[x].astype(np.float32) - y).mean()
+        return (min((near(j, b) for j in range(max(0, i - 20), i - 1)), default=1e9) < 0.35 * gd[i] or
+                min((near(k, a) for k in range(i + 1, min(len(gs), i + 21))), default=1e9) < 0.35 * gd[i])
+    def spike(i):
+        w = gd[max(1, i - 15):i + 16]
+        return gd[i] > max(12.0, 6 * np.median(w)) and gd[i] >= gd[max(1, i - 3):i + 4].max() and not comes_back(i)
+    hard = [i / 30 for i in range(1, len(hs))
+            if (0.5 * np.abs(hs[i] - hs[i - 1]).sum() > 0.3 or spike(i)) and not same_picture(i)]
     # a slower (dissolve) detection near an exact frame cut is that cut; one where the picture didn't change is a light change
     soft = [t for t in found if all(abs(t - h) > 0.2 for h in hard)
             and not same_picture(min(len(gs) - 1, max(1, int(round(t * 30)))))]
-    found = sorted(hard + soft)
+    # cuts added by hand after reading the strips (a jump cut inside a locked-off shot, a cut hidden by fast motion)
+    found = sorted(hard + soft + [float(t) for t in extra if all(abs(float(t) - h) > 0.1 for h in hard + soft)])
     found = [t for k, t in enumerate(found) if k == 0 or t - found[k - 1] > 0.08]
     bt = np.array(beat_times or [])
     if len(bt):
@@ -114,6 +129,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("source"); ap.add_argument("--work", required=True)
     ap.add_argument("--profile"); ap.add_argument("--cookies-from-browser", dest="cookies")
+    ap.add_argument("--cuts", default="", help="extra cut times in seconds, comma separated (cuts the reader "
+                    "missed: jump cuts in a locked-off shot); they get the same style reading as found ones")
     a = ap.parse_args()
     os.makedirs(a.work, exist_ok=True)
     src = fetch(a.source, a.work, a.cookies)
@@ -148,7 +165,9 @@ def main():
             elif t >= bt[-1]: x = len(bt) - 1 + (t - bt[-1]) / beat
             else: x = float(np.interp(t, bt, np.arange(len(bt))))
             return round(x * 4) / 4
-        for i, (t0, t1) in enumerate(cuts(src, info["duration"], bt)):
+        extra = [float(x) for x in a.cuts.split(",") if x.strip()]
+        if extra: ref["cuts_added"] = extra
+        for i, (t0, t1) in enumerate(cuts(src, info["duration"], bt, extra)):
             frame = os.path.join(a.work, "ref_frames", f"r{i + 1}.jpg")
             os.makedirs(os.path.dirname(frame), exist_ok=True)
             run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{(t0 + t1) / 2:.3f}", "-i", src, "-frames:v", "1",
