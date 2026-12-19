@@ -147,8 +147,23 @@ def text_tracks(video, dur, fps=10):
             (best.append((t, o["text"], o["box"])) if best else tracks.append([(t, o["text"], o["box"])]))
     return [tr for tr in tracks if len(tr) >= 3 or len(ocr.letters(tr[-1][1])) >= 4]
 
-def text_colour(video, t, box):
+def text_colour(video, t, box, span=None):
+    """Colour of the letters in box. With span (start, end) of a caption that stays over a changing picture,
+    the letters are the pixels that don't change between frames across it (shadows and outlines are thin)."""
     import cv2
+    if span and span[1] - span[0] > 1.0:
+        fs = [frames_at(video, span[0] + (span[1] - span[0]) * q, 540, 960) for q in (0.3, 0.5, 0.7, 0.9)]
+        fs = [f for f in fs if f is not None]
+        if len(fs) >= 3:
+            h, w = fs[0].shape[:2]
+            x0, y0 = int(box[0] * w), int(box[1] * h); x1, y1 = int((box[0] + box[2]) * w), int((box[1] + box[3]) * h)
+            st = np.stack([f[max(0, y0):y1, max(0, x0):x1].astype(np.float32) for f in fs])
+            still = st.std(0).mean(-1) < 10
+            if still.size and still.mean() > 0.04:
+                px = st.mean(0)[still]
+                lum = px.mean(1)
+                top = px[lum >= np.percentile(lum, 50)] if np.ptp(lum) > 60 else px    # letters vs their shadow
+                return "#%02X%02X%02X" % tuple(int(v) for v in np.median(top, axis=0))
     f = frames_at(video, t, 540, 960)
     if f is None: return "#FFFFFF"
     h, w = f.shape[:2]
@@ -185,6 +200,11 @@ def analyse_text(video, fr30, shots, motions, onsets, dur):
     def shot_of(t): return next((s for s in shots if s["start"] - 1e-6 <= t < s["end"]), shots[-1])
     effects, texts = {}, []
     used = set()
+    def dedupe(ts):
+        out = []
+        for t in ts:
+            if not any(_vov(t["box"], o["box"]) > 0.6 and abs(t["start"] - o["start"]) < 0.3 for o in out): out.append(t)
+        return out
     for k, tr in enumerate(tracks):
         n = [len(ocr.letters(x[1])) for x in tr]
         final = max(tr, key=lambda x: len(ocr.letters(x[1])))
@@ -223,9 +243,30 @@ def analyse_text(video, fr30, shots, motions, onsets, dur):
                       [dict(text=s["text"], box=s["box"]) for s in subs], dark_from=lit_until if lit_until else None,
                       steps=steps, ticks=[round(t, 3) for t in use], ticks_from="picture" if steps else "song onsets",
                       read=[x[1] for x in tr][:20])
+            # a caption typed on over the picture: the same words stay in the same place across the next cut
+            # (OCR often reads them as a new track after the cut, so look for that track too)
+            later = [p for j, p in enumerate(tracks) if j != k and p[0][0] >= tr[0][0] - 0.1
+                     and shot_of(p[-1][0])["n"] != sh["n"] and _vov(max(p, key=lambda x: len(x[1]))[2], final[2]) > 0.4]
+            # text that grows and then stays put through a cut is a typed caption, not lettering in the scene
+            def held(samples):     # read on both sides of the cut, without a gap, in exactly the same place
+                t0 = sh["end"]
+                near = [x for x in samples if t0 - 0.35 <= x[0] <= t0 + 0.5]
+                if sum(x[0] < t0 for x in near) < 2 or sum(x[0] >= t0 for x in near) < 3: return False
+                ts = [x[0] for x in near]
+                if max(b - a for a, b in zip(ts, ts[1:])) > 0.25: return False
+                # same height and line (OCR box widths jitter with stray letters, so x isn't compared)
+                return all(np.ptp([x[2][i] for x in near]) < 0.008 for i in (1, 3)) \
+                    and len({"".join(ocr.letters(x[1]))[:8] for x in near}) == 1
+            overlay = overlay or (span_cut and held(tr)) or any(held(sorted(tr + p)) for p in later)
+            later = later if overlay else []
+            for p in later: used.add(id(p))
             if overlay:
-                texts.append(dict(text=final[1], start=tr[0][0], end=tr[-1][0] + 0.1, box=final[2], anim="type-on",
-                                  ticks=ev["ticks"], color=text_colour(video, t_full, final[2])))
+                end = max([tr[-1][0]] + [p[-1][0] for p in later]) + 0.1
+                texts.append(dict(text=final[1], start=tr[0][0], end=end, box=final[2], anim="type-on",
+                                  ticks=ev["ticks"], color=text_colour(video, t_full, final[2], (t_full, end))))
+                for sb in subs:
+                    texts.append(dict(text=sb["text"], start=sb["appears"], end=end, box=sb["box"], anim="cut",
+                                      color=text_colour(video, min(sb["appears"] + 0.2, end - 0.05), sb["box"], (sb["appears"] + 0.3, end))))
             else:
                 effects.setdefault(sh["n"], []).append(ev)
             used.add(id(tr))
@@ -238,30 +279,9 @@ def analyse_text(video, fr30, shots, motions, onsets, dur):
         mv = motions.get(sh["n"], (1.0, 0.0))
         cam = abs(mv[0] - 1) + abs(mv[1])
         if (span_cut or cam > 0.03) and moved < 0.012 and final[2][3] > 0.018 and tr[-1][0] - tr[0][0] >= 0.6:
-            # one caption place whose words change (a word per shot: MONDAY, TUESDAY...): read it per shot and
-            # start a new text on every cut where the words differ, so each one switches exactly on its cut
-            segs = []
-            for s_ in shots:
-                seg = [x for x in tr if s_["start"] - 1e-6 <= x[0] < s_["end"]]
-                if not seg: continue
-                if segs and segs[-1][2] == _common_read(seg) or segs and _sim(_common_read(seg), segs[-1][2]) > 0.95:
-                    segs[-1][1] = s_["end"]; segs[-1][3] += seg
-                else:
-                    segs.append([max(s_["start"], seg[0][0] - 0.1), s_["end"], _common_read(seg), list(seg)])
-            for t0, t1, words, seg in segs:
-                best = max(seg, key=lambda x: len(x[1]))
-                texts.append(dict(text=words, start=round(t0, 3), end=round(min(t1, seg[-1][0] + 0.1 if t1 >= dur - 0.2 else t1), 3),
-                                  box=best[2], anim="cut", color=text_colour(video, (seg[0][0] + seg[-1][0]) / 2, best[2])))
-    return effects, texts
-
-def _sim(a, b):
-    import difflib, ocr
-    return difflib.SequenceMatcher(None, "".join(ocr.letters(a)).upper(), "".join(ocr.letters(b)).upper()).ratio()
-
-def _common_read(seg):
-    """The reading OCR gave most often in a run (OCR misreads a letter here and there)."""
-    from collections import Counter
-    return Counter(x[1] for x in seg).most_common(1)[0][0]
+            texts.append(dict(text=final[1], start=tr[0][0], end=tr[-1][0] + 0.1, box=final[2], anim="cut",
+                              color=text_colour(video, (tr[0][0] + tr[-1][0]) / 2, final[2], (tr[0][0], tr[-1][0]))))
+    return effects, dedupe(texts)
 
 # ---------- panels (slabs) ----------
 def _runs(mask, minlen):

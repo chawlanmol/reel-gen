@@ -88,21 +88,43 @@ $PY scripts/assemble.py WORK/plan.json --work WORK --out WORK/<Project>_reel_vN.
 ```
 Only changed shots re-render. Slow motion on 24/30 fps footage is motion-interpolated and takes longer. Read `check.jpg` before sending. Send the MP4 with a one-line summary, and update the storyboard.
 
-**SEO keywords (on by default for posted reels).** Before assembling, write 5–8 keywords people would search for
-this reel (place + area, area + "cafe", city + "cafes", the drink, the occasion), and set them:
-`$PY scripts/seo.py set WORK/plan.json --keywords "Belaku Coffee Jayanagar, Jayanagar cafe, Bangalore cafes, ..."`.
-`assemble.py` then burns them in as faint text (40% white) in the bottom strip that Instagram's caption and audio
-name cover, outside the profile grid's 3:4 crop. After assembling, `$PY scripts/seo.py check <reel>.mp4 --plan
-WORK/plan.json` must read every keyword on at least half the frames (OCR); if not, raise `--opacity` 0.05 at a time.
-Give the user the printed caption line too: the same keywords go visibly in the caption's first line and as a
-`[...]` line at its end. Tell them plainly the hidden text is an experiment: it helps Instagram know where and to
-whom to show the reel first, it doesn't make a reel spread (the hook and shares do), and on some phones the
-strip may show faintly under the caption.
-
 Sound: shots with `"audio": "original"` keep their own sound (grinder, pour) in the file. `--music` also mixes the reference song, offset so its beats land on the cuts and ducked under ASMR sounds: use that for a **private preview** to check the sync, or for music the user owns. `--audio FILE` mixes any other owned or royalty-free track.
 
 ### 7. Music
 Never put a commercial song into a reel they post: Instagram mutes reels with uploaded copyrighted audio. Send the version without `--music` for posting, and tell the user: open the reference reel, tap the audio name, **Use audio**, pick this video, and set the song start to the plan's `music.start` (0 for a reference-style plan: the song starts where the reference's does, so every effect lands on its tick).
+
+## Auto mode (unattended: `/reel-gen auto`, or the Sunday job)
+When the skill is run with `auto` (or by `automation/weekly.sh`), nobody is watching: never ask questions, make
+the sensible choice, skip the storyboard approval, and always finish with the email. Settings come from
+`automation/weekly.json` (Drive footage folder, recipients, preset, project). Work folder `~/reels/weekly/<date>/`;
+history `~/reels/weekly/history.json`: `{"references": [links used], "clips": {"<file>": "<date first used>"}}`.
+
+1. **Download the raw footage** from the Drive folder (`drive_folder_id`) into `~/reels/weekly/footage`:
+   `rclone copy gdrive: ~/reels/weekly/footage --drive-root-folder-id <id> --exclude "Finished reels/**"`
+   (weekly.sh does this before starting; re-run it if the folder is empty). Prefer clips not in history.clips.
+   No footage at all: stop and email that the folder is empty or not synced.
+2. **Find this week's trending reels** with the reel-scout skill (Way 1, in Chrome), and **pick one that suits
+   the footage**: cut to music (not talking, tutorial or song-less ASMR), 6–40 s, several shots, matching the
+   footage (cafe visit for cafe footage, coffee making for coffee footage), not in history.references; the most
+   liked that fits. Run `reference.py` on it first; fewer than 4 shots or no beat → take the next.
+   Chrome unreachable → use the newest report in `reel-scout/reports/` and say so in the email.
+3. **Make the reel in that reference's style and check it**: steps 2, 3 and 6 above with `--style reference`
+   (copy the reference exactly first): read `reference_strips.jpg` against the effect list; **write the story
+   (story.py sheet → story.json → story.py check) and re-plan from it**; check the footage choices, render, assemble with `--check` and read `check.jpg` (fix and re-render if broken), and make
+   the `--music` preview too. Then `story.py verify` and read the sheets: if any shot is out of order,
+   incomplete or not what its step says, fix story.json, re-plan, re-render. Don't upload a reel that fails it. Files `<Project>_<date>.mp4` and `<Project>_<date>_preview_with_song.mp4`.
+4. **Upload the reel and the preview with the song**, the original files, never re-encoded smaller, to the
+   subfolder `Finished reels` inside the same Drive folder (the footage download skips it, so reels never come
+   back as raw clips): `rclone copy <file> "gdrive:Finished reels" --drive-root-folder-id <drive_folder_id>`
+   (rclone creates the subfolder; it needs the `gdrive` remote with full `drive` scope). If rclone can't write,
+   upload through Chrome at drive.google.com, still the original file.
+5. **Email both recipients** (Gmail), subject `Sunday reel - <date>`, plain text: what the reel is in 1–2 lines,
+   the two Drive links, the reference reel and its account, the effects copied, how to post it (open the
+   reference reel, tap the audio name, Use audio, pick this video, song start 0), and the week's top 5 trending
+   reels. If any step failed and couldn't be fixed, still send it, saying what failed and the log path
+   (`~/reels/weekly/logs/<date>.log`).
+
+Then update history.json, and commit the scout report to main and push.
 
 ## Defaults that matched what this user liked
 - **With a reference: copy it exactly first** (timing, transitions, moves, colour, text, effects), then layer their changes. The items below are the brand style: for reels without a reference, or when they ask for the brand look on top.
@@ -126,7 +148,11 @@ Never put a commercial song into a reel they post: Instagram mutes reels with up
 - Effects step on the reference's own picture timing, not on detected sound onsets: the song plays from the same point, so copying the frames copies the sync.
 - A sign going dark or a tone change is not a cut: cuts need the picture's structure to change, not just its light (`style.same_structure`, `style.relate`).
 - Slabs often sit over the same scene darkened almost to black, not pure black, and night skies are dark too: slabs are bright bands with straight long sides whose short ends stop inside the frame.
-- An earlier run ordered shots by guessed category (packaging, grinding, pouring...) and by which clip suited
+- A caption typed on over the picture also "grows" letter by letter, like a sign lighting up. It's a caption
+  when the same words stay on the same line through a cut; then it's copied as overlay text, not put on a
+  sign in the footage (the first auto run lit up a PHILIPS logo instead of typing "Coffee Of The Day").
+  Caption colour is read from the pixels that stay still while the picture behind them changes.
+- The first auto run ordered shots by guessed category (packaging, grinding, pouring...) and by which clip suited
   an effect: the finale opened the reel, a bag was shown, ground, then opened, an empty glass came after a
   finished drink, and actions were cut mid-way. Now the story (story.py) decides the order and keeps actions whole.
 - A text reveal needs the lettering lifted off the wall: the wall is the dominant colour around it, fitted as a smooth surface; overlapping text boxes give the letters to the smaller (inner) box.

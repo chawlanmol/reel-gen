@@ -111,16 +111,6 @@ def main():
             inputs += ["-loop", "1", "-framerate", str(FPS), "-i", png]
             fc.append(f"[{vout}][{idx}:v]overlay=0:0:shortest=1:format=auto:enable='between(t,{a0:.3f},{a1 - 0.001:.3f})',format=yuv420p[tx{j}_{k}]")
             vout = f"tx{j}_{k}"
-    # SEO keywords: faint text in the strip Instagram's caption UI covers, the whole reel (seo.py)
-    if (plan.get("seo") or {}).get("keywords"):
-        import seo
-        W, H = dims(plan)[:2]
-        png = os.path.join(tmpdir, "seo.png")
-        seo.image(seo.spec(plan, brand(plan)), W, H).save(png)
-        idx = inputs.count("-i")
-        inputs += ["-loop", "1", "-framerate", str(FPS), "-i", png]
-        fc.append(f"[{vout}][{idx}:v]overlay=0:0:shortest=1:format=auto,format=yuv420p[vseo]")
-        vout = "vseo"
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y"] + inputs
     maps = ["-map", f"[{vout}]"]
     mu = plan.get("music") or {}

@@ -289,8 +289,7 @@ def main():
             audio = "original" if pre.get("audio") == "original" and cat in (pre.get("asmr") or []) else "mute"
             shots.append(dict(id=f"s{i + 1}", label=stp["what"] + (" (continues)" if part else ""), step=stp["what"], file=f,
                               **{"in": t_in}, beats=slots[i]["beats"], speed=sp, motion="static", look=prof.get("look", "calm"),
-                              transition="cut", audio=audio, keep=True, info=f"story step · {sp:g}x", _drop=i in drop_slots,
-                              **({"caption": stp["caption"]} if stp.get("caption") else {})))
+                              transition="cut", audio=audio, keep=True, info=f"story step · {sp:g}x", _drop=i in drop_slots))
             if style == "reference" and i < len(rshots):
                 sign = None
                 if any(e["type"] == "text-reveal" for e in rshots[i].get("effects") or []):
@@ -339,12 +338,7 @@ def main():
         # are the reference's until replaced with the user's own (Claude does that in the brief, step 3)
         line = [x for x in (a.line1, a.line2) if x]
         plan["texts"] = []
-        starts = [start_time(plan, shots, k) for k in range(len(shots))] + [1e9]
         for k, t in enumerate(ref.get("texts") or []):
-            # a caption that changes with every shot (MONDAY, TUESDAY...): each one takes its shot's story caption
-            j = next((j for j in range(len(shots)) if abs(starts[j] - t["start"]) < 0.12), None)
-            if j is not None and t["end"] <= starts[j + 1] + 0.12 and shots[j].get("caption"):
-                plan["texts"].append(dict(t, text=shots[j]["caption"], replace=False)); continue
             plan["texts"].append(dict(t, text=line[k] if k < len(line) else t["text"], replace=k >= len(line)))
         for k, sh in enumerate(shots):
             for e in sh.get("effect") or []:
