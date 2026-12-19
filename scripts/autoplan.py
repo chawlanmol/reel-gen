@@ -170,13 +170,9 @@ def story_plan(steps, slot_secs, segs, beat):
         if s["_photo"]:
             for part, i in enumerate(idx): out.append((s, i, s["_file"], 0.0, 1, part))
             continue
-        # iPhone clips' video often ends a few frames before the file does: keep clear of the end, or render.py
-        # pulls the shot earlier and a continuing shot repeats the end of the one before
-        dur, a0, a1 = s["_duration"] - 0.15, float(s["in"]), float(s["out"])
+        dur, a0, a1 = s["_duration"], float(s["in"]), float(s["out"])
         r = (a1 - a0) / T
         sp = next((x for x in SPEEDS if x >= r - 1e-6 and x <= 1.5), 1.5)
-        while T * sp > dur and any(x < sp for x in SPEEDS):   # the clip must cover its shots at this speed
-            sp = max(x for x in SPEEDS if x < sp)
         need = T * sp
         if need >= a1 - a0: start = a0 - (need - (a1 - a0)) / 2       # room to spare: a little lead-in and hold
         else: start = a1 - need                                         # too long even at 2x: keep the completion
@@ -251,16 +247,7 @@ def main():
             if c["photo"]:          # photos are planned by their JPG (the canvas filter can't read HEIC)
                 x["_file"] = next((g["file"] for g in segs if os.path.splitext(os.path.basename(g["file"]))[0]
                                    == os.path.splitext(c["name"])[0]), c["path"])
-        # each slot's real length on screen: the reel is cut on the song's real beat times (common.grid), which
-        # drift from a steady grid and stretch before the first beat, so beats * beat would misplace the in-point
-        # of every shot that continues an action (the picture jumped back and the sound no longer matched it)
-        from common import beat_time
-        clock = {"beat": beat, "beat_times": rel if style == "reference" and rshots else []}
-        edges = [0.0]
-        for sl in slots: edges.append(edges[-1] + sl["beats"])
-        secs = [round(beat_time(clock, edges[k + 1]) * 30) / 30 - round(beat_time(clock, edges[k]) * 30) / 30
-                for k in range(len(slots))]
-        story = story_plan(st["steps"], secs, segs, beat)
+        story = story_plan(st["steps"], [sl["beats"] * beat for sl in slots], segs, beat)
         forced = {}
     b = 0.0
     for i, sl in enumerate(slots if story is None else []):
@@ -300,10 +287,6 @@ def main():
             cat = seg.get("category", "")
             used_scene.update((g["clip"], g["scene"]) for g in segs if g["file"] == f)
             audio = "original" if pre.get("audio") == "original" and cat in (pre.get("asmr") or []) else "mute"
-            # the story says which steps make a sound (a pour, a grind, a bag's crinkle, drips): its word wins over
-            # the guessed category, so a still set-up shot doesn't play the room around it
-            if stp.get("sound") is not None and pre.get("audio") == "original":
-                audio = "original" if stp["sound"] else "mute"
             shots.append(dict(id=f"s{i + 1}", label=stp["what"] + (" (continues)" if part else ""), step=stp["what"], file=f,
                               **{"in": t_in}, beats=slots[i]["beats"], speed=sp, motion="static", look=prof.get("look", "calm"),
                               transition="cut", audio=audio, keep=True, info=f"story step · {sp:g}x", _drop=i in drop_slots))
@@ -315,23 +298,6 @@ def main():
                     if sign: shots[-1]["in"] = sign[1]["time"]
                 copy_style(shots[-1], rshots, i, sign, seg or {"stability": 1}, slots[i]["beats"] * beat, beat)
                 if not sign: shots[-1]["label"] = stp["what"] + (" (continues)" if part else "")
-    # own sound only where it's the action, not the room: a loud background with nothing rising out of it (a
-    # balcony's wind, a fan) is muted; a background still loud enough to hear gets cleaned (assemble.py)
-    from common import beat_time, sound_floor, NOISY_FLOOR, STEADY_GAP, CLEAN_FROM
-    clk = {"beat": beat, "beat_times": rel if style == "reference" and rshots else []}
-    b_ = 0.0
-    for s in shots:
-        d = beat_time(clk, b_ + s["beats"]) - beat_time(clk, b_); b_ += s["beats"]
-        if s.get("audio") != "original": continue
-        fg = sound_floor(s["file"], float(s["in"]), d * float(s.get("speed", 1)))
-        if not fg: continue
-        floor, gap = fg
-        s["sound_floor"] = round(floor, 1)
-        if floor > NOISY_FLOOR and gap < STEADY_GAP:
-            s["audio"] = "mute"
-            s["info"] = (s.get("info", "") + f" · muted: steady background noise ({floor:.0f} dB, nothing over it)").strip(" ·")
-        elif floor > CLEAN_FROM:
-            s["denoise"] = round(floor + 2, 1)
     for i, s in enumerate(shots):              # the cut INTO a drop gets the drop transition (brand style only)
         if s.pop("_drop") and i > 0 and style == "brand": shots[i - 1]["transition"] = prof.get("drop_transition", "flash")
     if style == "reference":
