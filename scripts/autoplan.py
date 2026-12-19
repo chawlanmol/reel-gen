@@ -170,9 +170,13 @@ def story_plan(steps, slot_secs, segs, beat):
         if s["_photo"]:
             for part, i in enumerate(idx): out.append((s, i, s["_file"], 0.0, 1, part))
             continue
-        dur, a0, a1 = s["_duration"], float(s["in"]), float(s["out"])
+        # iPhone clips' video often ends a few frames before the file does: keep clear of the end, or render.py
+        # pulls the shot earlier and a continuing shot repeats the end of the one before
+        dur, a0, a1 = s["_duration"] - 0.15, float(s["in"]), float(s["out"])
         r = (a1 - a0) / T
         sp = next((x for x in SPEEDS if x >= r - 1e-6 and x <= 1.5), 1.5)
+        while T * sp > dur and any(x < sp for x in SPEEDS):   # the clip must cover its shots at this speed
+            sp = max(x for x in SPEEDS if x < sp)
         need = T * sp
         if need >= a1 - a0: start = a0 - (need - (a1 - a0)) / 2       # room to spare: a little lead-in and hold
         else: start = a1 - need                                         # too long even at 2x: keep the completion
@@ -247,7 +251,16 @@ def main():
             if c["photo"]:          # photos are planned by their JPG (the canvas filter can't read HEIC)
                 x["_file"] = next((g["file"] for g in segs if os.path.splitext(os.path.basename(g["file"]))[0]
                                    == os.path.splitext(c["name"])[0]), c["path"])
-        story = story_plan(st["steps"], [sl["beats"] * beat for sl in slots], segs, beat)
+        # each slot's real length on screen: the reel is cut on the song's real beat times (common.grid), which
+        # drift from a steady grid and stretch before the first beat, so beats * beat would misplace the in-point
+        # of every shot that continues an action (the picture jumped back and the sound no longer matched it)
+        from common import beat_time
+        clock = {"beat": beat, "beat_times": rel if style == "reference" and rshots else []}
+        edges = [0.0]
+        for sl in slots: edges.append(edges[-1] + sl["beats"])
+        secs = [round(beat_time(clock, edges[k + 1]) * 30) / 30 - round(beat_time(clock, edges[k]) * 30) / 30
+                for k in range(len(slots))]
+        story = story_plan(st["steps"], secs, segs, beat)
         forced = {}
     b = 0.0
     for i, sl in enumerate(slots if story is None else []):

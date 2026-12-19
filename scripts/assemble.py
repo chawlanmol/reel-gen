@@ -30,8 +30,20 @@ def audio_graph(plan, shots, first_input, music, music_start, total):
         if start + D * sp > info["duration"] + 0.02: start = max(0.0, info["duration"] - D * sp - 0.02)  # as render.py
         inputs += ["-ss", f"{start:.3f}", "-t", f"{dur * sp + 0.2:.3f}", "-i", s["file"]]
         ms = round(m["start"] / FPS * 1000)
+        # where the same action carries on across a cut (same clip, picking up where this one stops), the sound
+        # flows straight through: no fade, and it runs to the cut exactly instead of overlapping the next part
+        def joins(x, y):
+            sx, sy = by_id.get(x["id"], {}), by_id.get(y["id"], {})
+            return (sx.get("file") == sy.get("file") and sy.get("audio") == "original" and
+                    abs(float(sx.get("in", 0)) + x["n"] / FPS * float(sx.get("speed", 1)) - float(sy.get("in", 0))) < 0.05)
+        j = shots.index(m)
+        cont_in = j > 0 and joins(shots[j - 1], m) and by_id.get(shots[j - 1]["id"], {}).get("audio") == "original"
+        cont_out = j + 1 < len(shots) and joins(m, shots[j + 1])
+        if cont_out: dur = m["n"] / FPS
+        fade = ("" if cont_in else "afade=t=in:d=0.03,") + \
+               ("" if cont_out else f"afade=t=out:st={max(0, dur - 0.08):.3f}:d=0.08,")
         fc.append(f"[{k}:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,atempo={sp:.4f},atrim=0:{dur:.3f},"
-                  f"afade=t=in:d=0.03,afade=t=out:st={max(0, dur - 0.08):.3f}:d=0.08,adelay={ms}:all=1,"
+                  f"{fade}adelay={ms}:all=1,"
                   f"volume={float(av.get('original_volume', 1.0)):.2f}[o{len(origs)}]")
         origs.append(f"[o{len(origs)}]"); k += 1
     parts = []
