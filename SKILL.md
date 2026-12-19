@@ -47,6 +47,23 @@ Takes about 1–3 minutes (most of it the first look at the footage).
 ### 3. Check the draft before showing it
 **First, the reference inventory.** Read `WORK/reference_strips.jpg` row by row next to the printed list, and write down every effect you can see: text appearing or lighting up, slabs/panels, flashes, zoom-blurs, punch-ins, speed changes, colour changes, overlay text, anything else. Every one must be in `reference.json` and in the plan (each shot's `effect` list, `transition`, `motion`, `texts`). If the strip shows something the list doesn't: say so, add it to the plan by hand with the reference's timing (seconds from the shot's start), and if it is a new kind of effect, add a detector for it to `style.py` so the next reference gets it automatically. Then render the reel and lay it next to the reference (`style.strips(...)` on both files with the reference's shots) to check that each effect happens on the same frame.
 
+**Then the story, before any shot is picked.** A reel of a process must follow the process: the bag is shown
+before it's opened, the beans are ground before they're brewed, the glass gets ice before the coffee goes in,
+the topping comes last, the finished drink is the last shot. Run `$PY scripts/story.py sheet --work WORK` and
+read every `WORK/story/timeline_N.jpg` (each clip in filming order, a frame a second, with the time it was
+filmed). Write `WORK/story.json` (format in `story.py`): one step per action, in logical order, each with the
+clip and the seconds where the action starts and where it is complete. Filming order is the first guide, but
+logic wins over it (a retake, a shot grabbed later): a step that goes against filming order needs `why_order`.
+Leave out what breaks the story (a second, different drink; a finished drink followed by an empty glass;
+near-identical shots; clips under 2 s with no action) and say why in `notes`. The last step is the `payoff`.
+`$PY scripts/story.py check --work WORK` must pass, then re-run `autoplan.py`: it fills the reference's shots
+in story order, gives long actions the long shots, keeps every action whole (slowed, or up to 1.5× faster;
+if still too long the start is cut and the completion kept), and puts an effect on a shot only where it fits.
+
+After rendering, `$PY scripts/story.py verify --work WORK --video <reel>.mp4` and read `WORK/story/final_N.jpg`:
+each shot must show its step with the action complete, nothing may be used before it exists or appear undone
+after it's done, and the last shot is the payoff. Fix story.json and re-plan until it reads right.
+
 Then the footage. The labels are a model's guesses, so look before you publish: the contact sheets in `WORK/sheets/` and the plan printout. Fix in `WORK/plan.json`:
 - a shot in the wrong step (e.g. a juice glass labelled "packaging"): swap in a better window or a spare;
 - the hook must be the strongest image; the last shot the payoff (finished drink) that loops back;
@@ -70,6 +87,17 @@ $PY scripts/render.py WORK/plan.json --work WORK --jobs 4        # per-shot clip
 $PY scripts/assemble.py WORK/plan.json --work WORK --out WORK/<Project>_reel_vN.mp4 --check WORK/check.jpg
 ```
 Only changed shots re-render. Slow motion on 24/30 fps footage is motion-interpolated and takes longer. Read `check.jpg` before sending. Send the MP4 with a one-line summary, and update the storyboard.
+
+**SEO keywords (on by default for posted reels).** Before assembling, write 5–8 keywords people would search for
+this reel (place + area, area + "cafe", city + "cafes", the drink, the occasion), and set them:
+`$PY scripts/seo.py set WORK/plan.json --keywords "Belaku Coffee Jayanagar, Jayanagar cafe, Bangalore cafes, ..."`.
+`assemble.py` then burns them in as faint text (40% white) in the bottom strip that Instagram's caption and audio
+name cover, outside the profile grid's 3:4 crop. After assembling, `$PY scripts/seo.py check <reel>.mp4 --plan
+WORK/plan.json` must read every keyword on at least half the frames (OCR); if not, raise `--opacity` 0.05 at a time.
+Give the user the printed caption line too: the same keywords go visibly in the caption's first line and as a
+`[...]` line at its end. Tell them plainly the hidden text is an experiment: it helps Instagram know where and to
+whom to show the reel first, it doesn't make a reel spread (the hook and shares do), and on some phones the
+strip may show faintly under the caption.
 
 Sound: shots with `"audio": "original"` keep their own sound (grinder, pour) in the file. `--music` also mixes the reference song, offset so its beats land on the cuts and ducked under ASMR sounds: use that for a **private preview** to check the sync, or for music the user owns. `--audio FILE` mixes any other owned or royalty-free track.
 
@@ -98,4 +126,7 @@ Never put a commercial song into a reel they post: Instagram mutes reels with up
 - Effects step on the reference's own picture timing, not on detected sound onsets: the song plays from the same point, so copying the frames copies the sync.
 - A sign going dark or a tone change is not a cut: cuts need the picture's structure to change, not just its light (`style.same_structure`, `style.relate`).
 - Slabs often sit over the same scene darkened almost to black, not pure black, and night skies are dark too: slabs are bright bands with straight long sides whose short ends stop inside the frame.
+- An earlier run ordered shots by guessed category (packaging, grinding, pouring...) and by which clip suited
+  an effect: the finale opened the reel, a bag was shown, ground, then opened, an empty glass came after a
+  finished drink, and actions were cut mid-way. Now the story (story.py) decides the order and keeps actions whole.
 - A text reveal needs the lettering lifted off the wall: the wall is the dominant colour around it, fitted as a smooth surface; overlapping text boxes give the letters to the smaller (inner) box.
