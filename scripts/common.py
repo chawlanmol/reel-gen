@@ -132,6 +132,32 @@ def save(obj, path):
 def has_zscale():
     return " zscale " in run(["ffmpeg", "-hide_banner", "-filters"]).stdout
 
+AVCONVERT = "/usr/bin/avconvert"
+
+def sdr_proxy(path, info):
+    """An iPhone HDR clip (HLG / Dolby Vision) as SDR the way Apple shows it, made by macOS's own converter
+    (avconvert: the conversion Photos does for "Most Compatible"), cached; None when the clip isn't HDR or this
+    ffmpeg can tone-map it itself (zscale). Without it, canvas_filter's rough conversion leaves the picture
+    brighter, greyer and glaring, with orange reds and ashen skin (SmglrBeans, 2026-12-19).
+    Apple's H.264 presets give 4K only up to 30 fps: a 24/30 fps or landscape clip gets the 4K one (full detail
+    for cropping), a 60 fps vertical clip the 1080x1920 one (the reel's own size, and its 60 fps, so speed
+    changes and slow motion use real frames). Same frames and timing as the original."""
+    if not info.get("hdr") or info.get("photo") or not os.path.exists(AVCONVERT) or has_zscale(): return None
+    st = os.stat(path)
+    vertical = info.get("height", 0) > info.get("width", 0)
+    pr = "Preset1920x1080" if vertical and info.get("fps", 0) > 30.5 else "Preset3840x2160"
+    key = hashlib.md5(f"{os.path.abspath(path)}|{st.st_size}|{st.st_mtime}|{pr}".encode()).hexdigest()[:16]
+    d = os.path.expanduser("~/.cache/reel-gen-sdr"); out = os.path.join(d, key + ".mov")
+    if os.path.exists(out): return out
+    os.makedirs(d, exist_ok=True)
+    tmp = os.path.join(d, f"{key}.{os.getpid()}.tmp.mov")
+    r = subprocess.run([AVCONVERT, "-s", path, "-o", tmp, "-p", pr, "--replace"], capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.exists(tmp):
+        print(f"avconvert failed on {os.path.basename(path)}: {(r.stderr or r.stdout)[-300:]}", flush=True)
+        return None
+    os.replace(tmp, out)
+    return out
+
 @functools.lru_cache(None)
 def _profile(path):
     return load(path) if path and os.path.exists(path) else {}

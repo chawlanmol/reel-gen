@@ -30,9 +30,9 @@ optional: true for steps that can be dropped when the reference has fewer shots 
 why_order: required when a step comes before a step that was filmed earlier.
 shots: optional, how many of the reference's shots the step takes (all steps or none; they must add up to the
        reference's shot count): puts each action on the reference shots that show the same kind of moment.
-sound: optional, the ASMR this step makes, a kind from sounds/library.json (pour, drip, beans, grounds, mugpour,
-       bag, swirl, sip, clink). When any step names one, every clip's own sound is muted and sfx.py lays clean
-       recorded sounds on the actions. Name one only where the picture shows what makes it (no grinding sound on
+sound: optional, and only when the user asks for the stock library (they judged it "very low standard" on
+       SmglrBeans): a kind from sounds/library.json (pour, drip, beans, grounds, mugpour, bag, swirl, sip, clink).
+       When any step names one, every clip's own sound is muted and sfx.py lays those recordings on the actions. Name one only where the picture shows what makes it (no grinding sound on
        a grinder nobody turns). sound_span: [from, to] seconds in the clip where it's heard (only while the kettle
        pours); sound_at: the second of a one-off hit (sip, clink).
 """

@@ -12,7 +12,7 @@ import argparse, json, os, sys, time
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(__file__))
 from common import (FPS, probe, canvas_filter, motion_filter, look_filter, source_stats, dims,
-                    grid, cache_key, load, save, run)
+                    grid, cache_key, load, save, run, sdr_proxy)
 
 ENC = ["-r", str(FPS), "-c:v", "libx264", "-preset", "medium", "-crf", "15", "-pix_fmt", "yuv420p", "-an"]
 
@@ -39,13 +39,19 @@ def render_one(item, work, infos, plan):
     W, H, CANVAS, CANVAS_INTERP = dims(plan)
     effects = item.get("effects") or []
     reveal = next((e for e in effects if e["type"] == "text-reveal"), None)
-    src = s["file"]
+    sdr = item.get("sdr") or {}                 # HDR clips are read from their SDR proxy (common.sdr_proxy)
+    src = sdr.get(s["file"], s["file"])
+    if reveal and reveal["src"] in sdr: reveal = dict(reveal, src=sdr[reveal["src"]])
     fx, fy = float(s.get("fx", 0.5)), float(s.get("fy", 0.5))
     lk = s.get("look", "calm")
-    stats = source_stats(reveal["src"] if reveal else src, float(reveal["time"]) if reveal else float(s.get("in", 0)),
+    # the reference look is fitted to one frame of the clip: the same frame for every shot of that clip (the
+    # first one's in-point), or continuing cuts jump in colour where the footage doesn't
+    t_look = float(item.get("look_t", s.get("in", 0)))
+    stats = source_stats(reveal["src"] if reveal else src, float(reveal["time"]) if reveal else t_look,
                          infos[reveal["src"]] if reveal else infos[src], fx, fy) if lk == "reference" else None
     look = look_filter(lk, plan, stats)
-    out = os.path.join(work, "cache", cache_key(s, n, tail, f"{W}x{H}|{look}|{json.dumps(effects, sort_keys=True)}") + ".mp4")
+    out = os.path.join(work, "cache", cache_key(s, n, tail, f"{W}x{H}|{look}|{json.dumps(effects, sort_keys=True)}"
+                                                 f"|sdr={os.path.basename(src) if src != s['file'] else ''}|canvas2") + ".mp4")
     item["path"] = out
     if os.path.exists(out): return s.get("label", s["id"]), "cached"
     if reveal:
@@ -54,6 +60,8 @@ def render_one(item, work, infos, plan):
         if not os.path.exists(src): FX.reveal(reveal, CANVAS, FPS, total + 2, src)
         s = dict(s, file=src, **{"in": 0, "speed": 1, "fx": 0.5, "fy": 0.5})
         infos[src] = probe(src)
+    else:
+        s = dict(s, file=src)
     info = infos[s["file"]]
     D = total / FPS
     motion = motion_filter(s.get("motion", "push-in"), D, amount=float(s.get("motion_amount") or 0.04), OUT_W=W, OUT_H=H)
@@ -66,6 +74,7 @@ def render_one(item, work, infos, plan):
         sp = float(s.get("speed", 1.0))
         interp = sp < 1 and info["fps"] * sp < 29.5
         cw, ch = CANVAS_INTERP if interp else CANVAS
+        if s.get("motion", "push-in") == "static": cw, ch = W, H     # nothing moves: one scaling step, straight to size
         core = canvas_filter(info, cw, ch, fx, fy) + f",setpts=(PTS-STARTPTS)/{sp}"
         core += (f",minterpolate=fps={FPS}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1" if interp else f",fps={FPS}")
         srclen = D * sp + 0.3
@@ -94,6 +103,19 @@ def main():
         it["effects"] = shot_effects(items, i)
         for f in [it["shot"]["file"]] + [e["src"] for e in it["effects"] if e.get("src")]:
             if f not in infos: infos[f] = probe(f)
+    # HDR clips: Apple's SDR conversion, made once per clip before rendering (two at a time)
+    hdr = [f for f, i in infos.items() if i.get("hdr")]
+    sdr = {}
+    if hdr:
+        with ThreadPoolExecutor(2) as ex:
+            for f, px in zip(hdr, ex.map(lambda f: sdr_proxy(f, infos[f]), hdr)):
+                if px: sdr[f] = px; infos[px] = probe(px)
+        if sdr: print(f"{len(sdr)} HDR clips read through Apple's SDR conversion", flush=True)
+    first_in = {}
+    for it in items: first_in.setdefault((it["shot"]["file"], it["shot"].get("fx", 0.5), it["shot"].get("fy", 0.5)), it["shot"].get("in", 0))
+    for it in items:
+        it["sdr"] = sdr
+        it["look_t"] = first_in[(it["shot"]["file"], it["shot"].get("fx", 0.5), it["shot"].get("fy", 0.5))]
     # slow, interpolated shots take longest: start them first
     order = sorted(items, key=lambda it: not (float(it["shot"].get("speed", 1)) < 1))
     failed = False

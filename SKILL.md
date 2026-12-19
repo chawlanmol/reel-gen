@@ -93,17 +93,15 @@ $PY scripts/assemble.py WORK/plan.json --work WORK --out WORK/<Project>_reel_vN.
 ```
 Only changed shots re-render. Slow motion on 24/30 fps footage is motion-interpolated and takes longer. Read `check.jpg` before sending. Send the MP4 with a one-line summary, and update the storyboard.
 
-Sound (the ASMR): a phone's mic hears the room (wind, traffic, voices) as loudly as the coffee, so the story names
-each step's sound (`"sound": "pour"`, see `story.py`) and the reel gets clean recorded ones from the skill's own
-library, `sounds/` (CC0 recordings, credited in `sounds/CREDITS.md`; kinds and how each behaves in
-`sounds/library.json`), with every clip's own sound muted. `sfx.py` lays them on the actions: continuous sounds
-(pour, drips, beans, grounds) from where the action starts to where it ends, straight through cuts where it
-continues and never sped up with the picture; motion sounds (bag crinkle, swirl) louder as the picture moves;
-one-off hits (sip) on their second. `assemble.py` mixes it in; `$PY scripts/sfx.py WORK/plan.json --work WORK`
-prints where each sound sits, to check against the picture. Add a new kind to the library (a clean, CC0 or
-otherwise free-for-commercial-use recording, its credit, and its line in `library.json`) rather than leaving an
-action silent with a wrong sound. Plans without story sounds keep the old behaviour: shots with
-`"audio": "original"` keep their own sound. `--music` also mixes the reference song, offset so its beats land on the cuts and ducked under ASMR sounds: use that for a **private preview** to check the sync, or for music the user owns. `--audio FILE` mixes any other owned or royalty-free track.
+Sound (the ASMR): the good reels' ASMR (Hot and Bitter, 16 Dec) is the clips' **own sound**, filmed in a quiet room
+with nobody talking: shots with `"audio": "original"` keep it, and nothing is added. Check it before using it: draw
+a spectrogram of each clip over the part the reel uses. Talking shows as stacked horizontal bands between 200 Hz
+and 2 kHz. When the actions can't be heard over voices, wind or traffic, mute every shot (`"audio": "mute"`) and send
+the reel without sound, to be posted with the reference song (step 7). Don't fill it with stock sounds: the user
+judged the library in `sounds/` (CC0 recordings laid on the actions by `sfx.py` when story steps name a `"sound"`)
+"very low standard" (SmglrBeans, 2026-12-19). Use it only if they ask for it. Separating the voices out
+(Demucs) didn't rescue that footage either: with the voices gone, the pours, beans and grounds were only 0–4 dB
+above the room. `--music` also mixes the reference song, offset so its beats land on the cuts and ducked under ASMR sounds: use that for a **private preview** to check the sync, or for music the user owns. `--audio FILE` mixes any other owned or royalty-free track.
 
 ### 7. Music
 Never put a commercial song into a reel they post: Instagram mutes reels with uploaded copyrighted audio. Send the version without `--music` for posting, and tell the user: open the reference reel, tap the audio name, **Use audio**, pick this video, and set the song start to the plan's `music.start` (0 for a reference-style plan: the song starts where the reference's does, so every effect lands on its tick).
@@ -154,7 +152,18 @@ Then update history.json, and commit the scout report to main and push.
 - A Drive folder "not found" means it isn't shared with the connected Google account.
 - Instagram pages can't be fetched as web pages: `reference.py` downloads the video with yt-dlp; if that's refused, use `--cookies-from-browser chrome` or a screen recording. Claude in Chrome (`references/reference-reels.md`) is the manual fallback.
 - Reference reels often join shots with dissolves over the same background; plain cut detectors miss them, so `reference.py` compares frames 0.27 s apart.
-- ffmpeg without `zscale` (Homebrew's default build) can't tone-map iPhone HDR properly: `common.py` falls back to an approximate conversion that looks natural. For exact tone-mapping use an ffmpeg built with zimg.
+- ffmpeg without `zscale` (Homebrew's default build) can't tone-map iPhone HDR. Its rough conversion left the
+  picture brighter, greyer and glaring ("very shiny", "an edit applied to the clips": SmglrBeans 2026-12-19).
+  Now `render.py` reads every HDR clip through Apple's own SDR conversion (`avconvert`, the one Photos uses for
+  "Most Compatible"; `common.sdr_proxy`, cached in `~/.cache/reel-gen-sdr`): frame-exact, with the clip's own
+  60 fps (1080x1920), or 4K for 24/30 fps and landscape clips. When in doubt, grab the same frame from
+  `avconvert -p Preset1920x1080` and from the reel and compare them: brightness and saturation should match
+  within a couple of levels.
+- Every caption overlay used to convert the whole picture to RGB and back (`format=auto`), losing ~1.8 levels
+  each time. With 19 captions, every frame came out 31 levels darker. Overlays now stay in yuv420. After
+  assembling, the reel should match the rendered shots (the 16 Dec reel had no captions, so it was never hit).
+- The reference look is fitted per clip, not per shot. Fitting it per shot made the colour jump at cuts between
+  shots of the same clip.
 - `xfade` needs both inputs on the same timebase; `assemble.py` pins everything to 1/30.
 - 4K HEVC decoding is the slow part of analysis: frames are dropped to 4 fps before scaling and decoded with VideoToolbox.
 - In-point + length can run past the end of a short clip at slow speeds; `render.py` pulls the start earlier automatically, and fails loudly if a shot still comes up short.

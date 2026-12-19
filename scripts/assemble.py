@@ -98,8 +98,10 @@ def main():
         inputs += ["-loop", "1", "-framerate", str(FPS), "-i", png]
         # title.start (seconds): hold the title back, e.g. while an opening shot reveals the name itself
         en = f":enable='gte(t,{float(title['start']):.3f})'" if float(title.get("start") or 0) > 0 else ""
-        fc.append(f"[{vout}][{k}:v]overlay=0:0:shortest=1:format=auto{en},format=yuv420p[vt]")
+        fc.append(f"[{vout}][{k}:v]overlay=0:0:shortest=1:format=yuv420{en},format=yuv420p[vt]")
         vout = "vt"
+    # overlays work in the video's own yuv420: with format=auto every one converted the whole picture to RGB and
+    # back, losing ~1.8 levels each time; 19 captions made SmglrBeans 31 levels darker on every frame (2026-12-19)
     # on-screen texts copied from the reference: shown, or typed on letter by letter on their ticks
     for j, tx in enumerate(plan.get("texts") or []):
         import title as T
@@ -117,7 +119,7 @@ def main():
             T.text_image(tx, W, H, upto).save(png)
             idx = inputs.count("-i")
             inputs += ["-loop", "1", "-framerate", str(FPS), "-i", png]
-            fc.append(f"[{vout}][{idx}:v]overlay=0:0:shortest=1:format=auto:enable='between(t,{a0:.3f},{a1 - 0.001:.3f})',format=yuv420p[tx{j}_{k}]")
+            fc.append(f"[{vout}][{idx}:v]overlay=0:0:shortest=1:format=yuv420:enable='between(t,{a0:.3f},{a1 - 0.001:.3f})',format=yuv420p[tx{j}_{k}]")
             vout = f"tx{j}_{k}"
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y"] + inputs
     maps = ["-map", f"[{vout}]"]
