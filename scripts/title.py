@@ -28,10 +28,13 @@ def fontsource(pkg, pattern, out_name):
     return out
 
 def font_file(spec):
-    """'poppins:700' -> ttf path (fetched from npm @fontsource once). A path to a .ttf/.otf is used as is."""
+    """'poppins:700' or 'poppins:700italic' -> ttf path (fetched from npm @fontsource once). A path to a .ttf/.otf
+    is used as is."""
     if os.path.exists(spec): return spec
     pkg, _, weight = spec.partition(":")
-    return fontsource(pkg, f"*latin-{weight or 400}-normal.woff2", f"{pkg}-{weight or 400}.ttf")
+    style = "italic" if weight.endswith("italic") else "normal"
+    weight = weight.replace("italic", "") or "400"
+    return fontsource(pkg, f"*latin-{weight}-{style}.woff2", f"{pkg}-{weight}{'' if style == 'normal' else 'i'}.ttf")
 
 def hexrgb(h): h = h.lstrip("#"); return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
 
@@ -82,7 +85,8 @@ def make(line1, line2, pos="top", W=W, H=H, style=None):
     return im
 
 def text_image(spec, W=W, H=H, upto=None):
-    """One on-screen text copied from the reference: spec = {text, box [x,y,w,h] normalised, color, font}.
+    """One on-screen text copied from the reference: spec = {text, box [x,y,w,h] normalised, color, font,
+    stroke (outline width as a share of the font size, e.g. 0.06), stroke_color}.
     upto = how many letters are showing (type-on); spaces don't count."""
     font_p = font_file(spec.get("font", "poppins:700"))
     text = spec["text"]
@@ -97,16 +101,42 @@ def text_image(spec, W=W, H=H, upto=None):
         text_draw = text
     x, y, w, h = spec["box"]
     probe = ImageDraw.Draw(Image.new("L", (1, 1)))
-    size = max(12, int(h * H * 1.15))
-    while size > 12 and probe.textlength(text, font=ImageFont.truetype(font_p, size)) > max(w * W * 1.05, 0.2 * W): size -= 2
+    trk = float(spec.get("tracking", 0))                 # extra space between letters, as a share of the font size
+    def length(t, f, sz): return probe.textlength(t, font=f) + trk * sz * max(0, len(t) - 1)
+    size = max(12, int(h * H * float(spec.get("scale", 1.15))))
+    while size > 12 and length(text, ImageFont.truetype(font_p, size), size) > max(w * W * 1.05, 0.2 * W): size -= 2
     font = ImageFont.truetype(font_p, size)
-    full = probe.textlength(text, font=font)
+    full = length(text, font, size)
     x0 = (x + w / 2) * W - full / 2                      # laid out for the whole text, so letters don't shift as they type on
     y0 = (y + h / 2) * H - size * 0.62
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    m = Image.new("L", (W, H), 0); ImageDraw.Draw(m).text((x0, y0), text_draw, font=font, fill=255)
-    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0)); sh.putalpha(m.point(lambda v: int(v * 0.5)).filter(ImageFilter.GaussianBlur(5)))
-    im = Image.alpha_composite(im, sh.transform((W, H), Image.AFFINE, (1, 0, 0, 0, 1, -3)))
+    m = Image.new("L", (W, H), 0); dm = ImageDraw.Draw(m)
+    if trk:
+        cx = x0
+        for ch in text_draw:
+            dm.text((cx, y0), ch, font=font, fill=255); cx += probe.textlength(ch, font=font) + trk * size
+    else:
+        dm.text((x0, y0), text_draw, font=font, fill=255)
+    rgb = hexrgb(spec.get("color", "#FFFFFF"))
+    sw = int(round(float(spec.get("stroke", 0)) * size))
+    if sw > 0:                  # outlined lettering (sticker/caption style): the outline is the edge, no shadow or halo
+        ms = Image.new("L", (W, H), 0); ds = ImageDraw.Draw(ms)
+        if trk:
+            cx = x0
+            for ch in text_draw:
+                ds.text((cx, y0), ch, font=font, fill=255, stroke_width=sw, stroke_fill=255)
+                cx += probe.textlength(ch, font=font) + trk * size
+        else:
+            ds.text((x0, y0), text_draw, font=font, fill=255, stroke_width=sw, stroke_fill=255)
+        out = Image.new("RGBA", (W, H), hexrgb(spec.get("stroke_color", "#000000")) + (0,)); out.putalpha(ms)
+        im = Image.alpha_composite(im, out)
+    elif sum(rgb) < 3 * 110:      # dark lettering: a soft light halo keeps it readable over busy or dark picture
+        halo = m.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(7)).point(lambda v: min(255, int(v * 1.6)))
+        sh = Image.new("RGBA", (W, H), (255, 255, 255, 0)); sh.putalpha(halo.point(lambda v: int(v * 0.75)))
+        im = Image.alpha_composite(im, sh)
+    else:
+        sh = Image.new("RGBA", (W, H), (0, 0, 0, 0)); sh.putalpha(m.point(lambda v: int(v * 0.5)).filter(ImageFilter.GaussianBlur(5)))
+        im = Image.alpha_composite(im, sh.transform((W, H), Image.AFFINE, (1, 0, 0, 0, 1, -3)))
     col = Image.new("RGBA", (W, H), hexrgb(spec.get("color", "#FFFFFF")) + (255,)); col.putalpha(m)
     return Image.alpha_composite(im, col)
 

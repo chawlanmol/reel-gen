@@ -172,10 +172,14 @@ def reference_look(plan, stats):
     ref = plan.get("reference_look") or {}
     if not ref.get("mean"): return LOOKS["natural"]
     a = float(plan.get("look_strength", 0.7))
+    # copy the reference's colour cast and contrast, but keep the shot's own brightness: a reel shot against a
+    # dark shirt is dark because of what's in it, not its grade, and would drag a white table into murk
+    ref_l, own_l = sum(ref["mean"]) / 3, sum(stats["mean"]) / 3
     ex = []
     for c, ch in enumerate("rgb"):
-        k = min(1.6, max(0.6, ref["std"][c] / max(1.0, stats["std"][c])))
-        gain = 1 + a * (k - 1); off = a * (ref["mean"][c] - k * stats["mean"][c])
+        k = min(1.25, max(0.8, ref["std"][c] / max(1.0, stats["std"][c])))   # spread is partly content too: copy it gently
+        target = own_l + (ref["mean"][c] - ref_l)
+        gain = 1 + a * (k - 1); off = a * (target - k * stats["mean"][c])
         ex.append(f"{ch}='clip(val*{gain:.4f}+{off:.2f},0,255)'")
     return "format=rgb24,lutrgb=" + ":".join(ex) + ",format=yuv420p"
 

@@ -238,9 +238,30 @@ def analyse_text(video, fr30, shots, motions, onsets, dur):
         mv = motions.get(sh["n"], (1.0, 0.0))
         cam = abs(mv[0] - 1) + abs(mv[1])
         if (span_cut or cam > 0.03) and moved < 0.012 and final[2][3] > 0.018 and tr[-1][0] - tr[0][0] >= 0.6:
-            texts.append(dict(text=final[1], start=tr[0][0], end=tr[-1][0] + 0.1, box=final[2], anim="cut",
-                              color=text_colour(video, (tr[0][0] + tr[-1][0]) / 2, final[2])))
+            # one caption place whose words change (a word per shot: MONDAY, TUESDAY...): read it per shot and
+            # start a new text on every cut where the words differ, so each one switches exactly on its cut
+            segs = []
+            for s_ in shots:
+                seg = [x for x in tr if s_["start"] - 1e-6 <= x[0] < s_["end"]]
+                if not seg: continue
+                if segs and segs[-1][2] == _common_read(seg) or segs and _sim(_common_read(seg), segs[-1][2]) > 0.95:
+                    segs[-1][1] = s_["end"]; segs[-1][3] += seg
+                else:
+                    segs.append([max(s_["start"], seg[0][0] - 0.1), s_["end"], _common_read(seg), list(seg)])
+            for t0, t1, words, seg in segs:
+                best = max(seg, key=lambda x: len(x[1]))
+                texts.append(dict(text=words, start=round(t0, 3), end=round(min(t1, seg[-1][0] + 0.1 if t1 >= dur - 0.2 else t1), 3),
+                                  box=best[2], anim="cut", color=text_colour(video, (seg[0][0] + seg[-1][0]) / 2, best[2])))
     return effects, texts
+
+def _sim(a, b):
+    import difflib, ocr
+    return difflib.SequenceMatcher(None, "".join(ocr.letters(a)).upper(), "".join(ocr.letters(b)).upper()).ratio()
+
+def _common_read(seg):
+    """The reading OCR gave most often in a run (OCR misreads a letter here and there)."""
+    from collections import Counter
+    return Counter(x[1] for x in seg).most_common(1)[0][0]
 
 # ---------- panels (slabs) ----------
 def _runs(mask, minlen):

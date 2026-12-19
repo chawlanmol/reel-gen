@@ -98,7 +98,15 @@ def cuts(video, dur, beat_times=()):
     def same_picture(i):         # a light/tone change keeps the picture's edges; a cut doesn't
         a, b = gs[i - 1], gs[i]
         return a.std() > 2 and b.std() > 2 and style.same_structure(a, b) > 0.6
-    hard = [i / 30 for i in range(1, len(hs)) if 0.5 * np.abs(hs[i] - hs[i - 1]).sum() > 0.3 and not same_picture(i)]
+    # same-colour cuts (same backdrop, only the subject changes) barely move the histogram: a one-frame spike in
+    # pixel difference, far over the shot's own motion, that also changes the picture's structure is a cut too
+    gd = np.zeros(len(gs))
+    gd[1:] = [np.abs(gs[i].astype(np.float32) - gs[i - 1]).mean() for i in range(1, len(gs))]
+    def spike(i):
+        w = gd[max(1, i - 15):i + 16]
+        return gd[i] > max(12.0, 6 * np.median(w)) and gd[i] >= gd[max(1, i - 3):i + 4].max()
+    hard = [i / 30 for i in range(1, len(hs))
+            if (0.5 * np.abs(hs[i] - hs[i - 1]).sum() > 0.3 or spike(i)) and not same_picture(i)]
     # a slower (dissolve) detection near an exact frame cut is that cut; one where the picture didn't change is a light change
     soft = [t for t in found if all(abs(t - h) > 0.2 for h in hard)
             and not same_picture(min(len(gs) - 1, max(1, int(round(t * 30)))))]
