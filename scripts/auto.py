@@ -41,6 +41,7 @@ def main():
     elif os.path.exists(ref):
         os.rename(ref, ref + ".old")                      # a new reel without a reference: don't reuse the old one
     step("analyze.py", "--work", a.work, "--profile", a.profile, *a.footage)
+    step("footage_profile.py", "--work", a.work)   # footage.json: what a reference must fit
     extra = [x for k, v in (("--preset", a.preset), ("--line1", a.line1), ("--line2", a.line2)) if v is not None for x in (k, v)]
     step("autoplan.py", "--work", a.work, "--profile", a.profile, "--project", a.project, *extra)
     step("storyboard.py", os.path.join(a.work, "plan.json"), "--work", a.work, "--out", os.path.join(a.work, "storyboard.html"))
