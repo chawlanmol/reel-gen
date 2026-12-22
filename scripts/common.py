@@ -65,6 +65,8 @@ def canvas_filter(info, cw, ch, fx=0.5, fy=0.5):
     """Scale a video/photo to cover the canvas (tone-mapping HDR on the way) and crop around focus fx/fy."""
     sw, sh = cover_dims(info["width"], info["height"], cw, ch)
     x, y = round((sw - cw) * fx), round((sh - ch) * fy)
+    if info.get("hdr"):
+        print(f"HDR tone-map: {'zscale' if has_zscale() else 'rough eq fallback (no zscale; avconvert proxy preferred)'}", flush=True)
     if info.get("hdr") and not has_zscale():
         # no zscale in this ffmpeg: approximate HLG/PQ -> SDR (install ffmpeg with zimg for true tone-mapping)
         scale = (f"scale={sw}:{sh}:flags=lanczos:in_color_matrix=bt2020:out_color_matrix=bt709,format=yuv420p,"
@@ -176,34 +178,79 @@ def dims(plan):
     ev = lambda x: int(x) // 2 * 2
     return w, h, (ev(w * 4 / 3), ev(h * 4 / 3)), (ev(w * 1.1), ev(h * 1.1))
 
-def source_stats(src, t, info, fx=0.5, fy=0.5):
-    """Per-channel RGB mean/std of one frame of a shot (as it will be framed), cached on disk."""
-    key = hashlib.md5(f"{src}|{os.path.getsize(src)}|{t:.2f}|{fx:.3f}|{fy:.3f}".encode()).hexdigest()[:16]
-    p = os.path.join(os.path.expanduser("~/.cache/reel-gen-stats"), key + ".json")
-    if os.path.exists(p): return load(p)
+def _frame_stats(src, t, info, fx, fy):
     import numpy as np
     w, h = 180, 320
     ss = [] if info.get("photo") else ["-ss", f"{max(0.0, t):.3f}"]
     r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error"] + ss + ["-i", src, "-frames:v", "1", "-vf",
                         canvas_filter(info, w * 2, h * 2, fx, fy) + f",scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                        capture_output=True)
-    x = np.frombuffer(r.stdout, np.uint8).reshape(-1, 3).astype(np.float32) if len(r.stdout) == w * h * 3 else None
-    st = dict(mean=[128.0] * 3, std=[50.0] * 3) if x is None else dict(mean=[float(v) for v in x.mean(0)], std=[float(v) for v in x.std(0)])
+    if len(r.stdout) != w * h * 3: return None
+    x = np.frombuffer(r.stdout, np.uint8).reshape(-1, 3).astype(np.float32)
+    luma = x @ np.array([0.299, 0.587, 0.114], np.float32)
+    hsv_sat = (x.max(1) - x.min(1)) / np.maximum(1.0, x.max(1))
+    return dict(mean=[float(v) for v in x.mean(0)], std=[float(v) for v in x.std(0)],
+                black=float(np.percentile(luma, 2)) / 255, white=float(np.percentile(luma, 98)) / 255,
+                saturation=float(hsv_sat.mean()), warmth=float(x[:, 0].mean() - x[:, 2].mean()) / 255)
+
+def source_stats(src, t, info, fx=0.5, fy=0.5):
+    """RGB mean/std + black/white/saturation/warmth of a shot as framed, median of
+    3 frames (t, t+0.7, t+1.4) so one odd frame cannot skew the grade. Cached."""
+    key = hashlib.md5(f"{src}|{os.path.getsize(src)}|{t:.2f}|{fx:.3f}|{fy:.3f}|v2".encode()).hexdigest()[:16]
+    p = os.path.join(os.path.expanduser("~/.cache/reel-gen-stats"), key + ".json")
+    if os.path.exists(p): return load(p)
+    import numpy as np
+    times = [t] if info.get("photo") else [t, t + 0.7, t + 1.4]
+    got = [g for g in (_frame_stats(src, tt, info, fx, fy) for tt in times) if g]
+    if not got:
+        st = dict(mean=[128.0] * 3, std=[50.0] * 3, black=0.0, white=1.0, saturation=0.3, warmth=0.0)
+    else:
+        med = lambda vals: float(np.median(vals))
+        st = dict(mean=[med([g["mean"][c] for g in got]) for c in range(3)],
+                  std=[med([g["std"][c] for g in got]) for c in range(3)],
+                  black=med([g["black"] for g in got]), white=med([g["white"] for g in got]),
+                  saturation=med([g["saturation"] for g in got]), warmth=med([g["warmth"] for g in got]))
     os.makedirs(os.path.dirname(p), exist_ok=True); save(st, p)
     return st
 
 def reference_look(plan, stats):
-    """The reference's colour on this shot: each RGB channel moved toward the reference's mean and spread
-    (plan look_strength, default 0.7, so the shot keeps some of its own life)."""
+    """Grade v2: the reference's colour on this shot, using everything style.grade()
+    measured (mean/std, black/white points, contrast, saturation, warmth), not only
+    a per-channel affine. Chain: curves (black/white + gentle S from contrast) ->
+    eq saturation -> colorbalance warmth -> affine at reduced strength.
+    plan look_strength default 0.85 (0.7 washed out). Falls back gracefully when
+    older reference.json / stats lack the extra fields."""
     ref = plan.get("reference_look") or {}
     if not ref.get("mean"): return LOOKS["natural"]
-    a = float(plan.get("look_strength", 0.7))
+    a = float(plan.get("look_strength", 0.85))
+    parts = []
+    # black/white points: move source black/white toward reference's, strength-scaled
+    sb, sw = float(stats.get("black", 0.0)), float(stats.get("white", 1.0))
+    rb, rw = float(ref.get("black", sb)), float(ref.get("white", sw))
+    ob, ow = sb + a * (rb - sb), sw + a * (rw - sw)
+    ob, ow = max(0.0, min(0.25, ob)), max(0.75, min(1.0, ow))
+    if ow - ob > 0.5:
+        mid = 0.5 + a * 0.06 * (float(ref.get("contrast", 0.2)) - 0.2) * 5   # S-curve hint
+        parts.append(f"curves=master='0/{ob:.3f} 0.5/{max(0.35, min(0.65, mid)):.3f} 1/{ow:.3f}'")
+    # saturation ratio (reference saturation is HSV mean/255; source likewise approx)
+    rs, ss_ = float(ref.get("saturation", 0) or 0), float(stats.get("saturation", 0) or 0)
+    if rs > 0.02 and ss_ > 0.02:
+        sat = 1 + a * (max(0.6, min(1.6, rs / ss_)) - 1)
+        if abs(sat - 1) > 0.02: parts.append(f"eq=saturation={sat:.3f}")
+    # warmth: red-blue balance shift
+    dw = a * (float(ref.get("warmth", 0) or 0) - float(stats.get("warmth", 0) or 0))
+    if abs(dw) > 0.01:
+        dw = max(-0.25, min(0.25, dw))
+        parts.append(f"colorbalance=rm={dw:.3f}:bm={-dw:.3f}:rh={dw / 2:.3f}:bh={-dw / 2:.3f}")
+    # per-channel affine at reduced strength (curves/eq already did the heavy lifting)
+    aa = a * 0.6
     ex = []
     for c, ch in enumerate("rgb"):
         k = min(1.6, max(0.6, ref["std"][c] / max(1.0, stats["std"][c])))
-        gain = 1 + a * (k - 1); off = a * (ref["mean"][c] - k * stats["mean"][c])
+        gain = 1 + aa * (k - 1); off = aa * (ref["mean"][c] - k * stats["mean"][c])
         ex.append(f"{ch}='clip(val*{gain:.4f}+{off:.2f},0,255)'")
-    return "format=rgb24,lutrgb=" + ":".join(ex) + ",format=yuv420p"
+    parts.append("format=rgb24,lutrgb=" + ":".join(ex) + ",format=yuv420p")
+    return ",".join(parts)
 
 def look_filter(name, plan, stats=None):
     """ffmpeg filter for a look. "brand" = the profile's LUT (.cube), falling back to calm.
