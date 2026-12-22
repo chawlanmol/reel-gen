@@ -188,6 +188,7 @@ def main():
             ok = [s for s in shots if os.path.exists(s["frame"])]
             for s, p in zip(ok, vision.classify(vision.embed_images([Image.open(s["frame"]) for s in ok]), cats)):
                 s["category"] = next(iter(p)); s["confidence"] = p[s["category"]]
+                s["probs"] = dict(list(p.items())[:3])   # top-3: prob-weighted matching, not hard labels
         ref["shots"] = shots
         # the reference's STYLE: grade, transitions, camera moves, in-shot effects, overlay text
         import style
