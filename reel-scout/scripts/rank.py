@@ -11,6 +11,8 @@ usage: rank.py links.txt [--days 14] [--top 12] [--out reel-scout/reports]
 """
 import argparse, datetime as dt, json, os, re, shutil, subprocess, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import match
 A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 SKIP = re.compile(r"\b(cat|dog|pet|puppy|kitten|interview|podcast)\b", re.I)
 
@@ -31,6 +33,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("links"); ap.add_argument("--days", type=int, default=14); ap.add_argument("--top", type=int, default=12)
     ap.add_argument("--out", default=os.path.join(ROOT, "reports"))
+    ap.add_argument("--footage", help="footage.json: analyse top candidates and re-rank by fit")
+    ap.add_argument("--analyse-top", type=int, default=15)
+    ap.add_argument("--work", default="/tmp/reel-scout-rank")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     seen_p = os.path.join(a.out, "seen.json")
@@ -55,7 +60,29 @@ def main():
                             caption=" ".join((d.get("description") or "").split()))
     picks = [m for m in reels.values() if "likes" in m and not SKIP.search(m["caption"])]
     picks.sort(key=lambda m: -(m["likes"] + 3 * m["comments"]))
-    picks = picks[:a.top]
+    if a.footage:
+        footage = json.load(open(a.footage))
+        profile = os.path.join(ROOT, "..", "brand-profile.json")
+        scored = []
+        for m in picks[:a.analyse_top]:
+            d = os.path.join(a.work, m["code"]); os.makedirs(d, exist_ok=True)
+            cmd = [sys.executable, os.path.join(ROOT, "..", "scripts", "reference.py"),
+                   f"https://www.instagram.com/p/{m['code']}/", "--work", d]
+            if os.path.exists(profile): cmd += ["--profile", profile]
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            rp = os.path.join(d, "reference.json")
+            if r.returncode or not os.path.exists(rp):
+                print("  analysis failed", m["code"], r.stderr[-200:]); continue
+            ref = json.load(open(rp))
+            why = match.hard_reject(ref, footage)
+            if why: print("  skip (fit)", m["code"], why); continue
+            m["fit"], m["fit_parts"] = match.fit_score(ref, footage)
+            scored.append(m)
+        top = max((m["likes"] + 3 * m["comments"] for m in scored), default=0)
+        for m in scored: m["final"] = match.final_score(m["fit"], m["likes"] + 3 * m["comments"], top)
+        picks = sorted(scored, key=lambda m: -m["final"])[:a.top]
+    else:
+        picks = picks[:a.top]
     day = dt.date.today().isoformat()
     lines = [f"# Trending coffee reels, week of {day}", "",
              f"Top posts from #{', #'.join(sorted({t for m in picks for t in m['tags']}))}, "
@@ -64,6 +91,8 @@ def main():
         ln = f" · {round(m['seconds'])} s" if m.get("seconds") else ""
         lines += [f"{i}. {m['caption'][:70] or 'No caption'} (@{m['account']})",
                   f"   {m['likes']:,} likes · {m['comments']:,} comments · {m['date']:%b %d}{ln} · #{', #'.join(m['tags'])}",
+                  (f"   fit {m['fit']:.2f} (" + " ".join(f"{k} {v:.2f}" for k, v in m["fit_parts"].items()) + ")")
+                  if m.get("fit") is not None else "   fit: not scored",
                   f"   https://www.instagram.com/p/{m['code']}/", ""]
     lines.append("To make one: open Claude Code in reel-gen and say: reel-gen: make a reel like <reel link> from <footage folder>")
     out = os.path.join(a.out, f"{day}.md")

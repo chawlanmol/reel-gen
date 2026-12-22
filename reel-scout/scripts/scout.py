@@ -14,6 +14,8 @@ usage: scout.py [--config reel-scout/scout.json] [--out reel-scout/reports] [--w
 reference.py comes from the reel-gen scripts next to this folder.
 """
 import argparse, datetime as dt, json, os, subprocess, sys, urllib.parse, urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import match
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
@@ -54,7 +56,10 @@ def analyse(m, work):
         urllib.request.urlretrieve(m["media_url"], f)
     except Exception as e:
         print("  download failed:", e); return None
-    r = subprocess.run([sys.executable, os.path.join(ROOT, "..", "scripts", "reference.py"), f, "--work", d], capture_output=True, text=True)
+    profile = os.path.join(ROOT, "..", "brand-profile.json")
+    cmd = [sys.executable, os.path.join(ROOT, "..", "scripts", "reference.py"), f, "--work", d]
+    if os.path.exists(profile): cmd += ["--profile", profile]
+    r = subprocess.run(cmd, capture_output=True, text=True)
     p = os.path.join(d, "reference.json")
     if r.returncode or not os.path.exists(p):
         print("  analysis failed:", r.stderr[-300:]); return None
@@ -64,6 +69,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=os.path.join(ROOT, "scout.json"))
     ap.add_argument("--out", default=os.path.join(ROOT, "reports")); ap.add_argument("--work", default="/tmp/reel-scout")
+    ap.add_argument("--footage", help="footage.json from scripts/footage_profile.py: rank by fit to this footage")
+    ap.add_argument("--analyse-top", type=int, default=25, help="candidates to analyse when --footage is given")
     a = ap.parse_args()
     for k in ("IG_ACCESS_TOKEN", "IG_USER_ID"):
         if not os.environ.get(k): sys.exit(f"{k} is not set (see references/instagram-api.md)")
@@ -73,19 +80,35 @@ def main():
     seen = set(json.load(open(seen_p))) if os.path.exists(seen_p) else set()
     cands = [m for m in find(cfg, os.environ["IG_USER_ID"], ver) if m["id"] not in seen]
     print(f"{len(cands)} new videos from the last {cfg.get('days', 7)} days")
+    footage = json.load(open(a.footage)) if a.footage else None
+    limit = a.analyse_top if footage else cfg.get("shortlist", 10)
     picks = []
     for m in cands:
-        if len(picks) >= cfg.get("shortlist", 10): break
+        if len(picks) >= limit: break
         print("analysing", m["permalink"], flush=True)
         ref = analyse(m, a.work)
         if not ref: continue
         dur = ref.get("duration", 0)
         if not cfg.get("min_seconds", 0) <= dur <= cfg.get("max_seconds", 999): continue
         shots = ref.get("shots", [])
+        cats = {}
+        for sh in shots:
+            if sh.get("category"): cats[sh["category"]] = cats.get(sh["category"], 0) + 1
+        if footage:
+            why = match.hard_reject(ref, footage, cfg.get("min_seconds", 6), cfg.get("max_seconds", 40))
+            if why: print("  skip (fit):", why); continue
+            fit, parts = match.fit_score(ref, footage, cfg.get("match_weights"))
+            m["fit"], m["fit_parts"] = fit, parts
         m["analysis"] = dict(seconds=round(dur, 1), shots=len(shots), tempo=ref.get("tempo"),
+                             categories=dict(sorted(cats.items(), key=lambda kv: -kv[1])),
                              avg_shot=round(dur / max(1, len(shots)), 2), drops=len(ref.get("drops", [])),
                              holds=sum(1 for s in shots if s.get("beats", 0) >= 3), has_song=bool(ref.get("audio")))
         picks.append(m)
+    if footage:   # fit decides, popularity breaks ties
+        top = max((m["score"] for m in picks), default=0)
+        for m in picks: m["final"] = match.final_score(m["fit"], m["score"], top)
+        picks.sort(key=lambda m: -m["final"])
+        picks = picks[:cfg.get("shortlist", 10)]
     day = dt.date.today().isoformat()
     json.dump([{k: v for k, v in m.items() if k != "media_url"} for m in picks],
               open(os.path.join(a.out, f"{day}.json"), "w"), indent=1)
@@ -100,6 +123,9 @@ def main():
                   f"- {an['seconds']} s, {an['shots']} shots ({pace}, {an['avg_shot']} s each), "
                   + (f"song {an['tempo']} BPM, {an['drops']} drop(s)" if an["has_song"] else "no music")
                   + (f", {an['holds']} long hold(s)" if an["holds"] else ""),
+                  f"- Shows: {', '.join(f'{k} x{v}' for k, v in an.get('categories', {}).items()) or 'uncategorised'}",
+                  (f"- Fit to your footage: {m['fit']:.2f} " +
+                   " ".join(f"{k} {v:.2f}" for k, v in m["fit_parts"].items())) if m.get("fit") is not None else "- Fit: not scored (no --footage)",
                   f"- Caption: {cap}" if cap else "- No caption",
                   f"- Make it: `reel-gen: make a reel like {m['permalink']} from <footage folder>`", ""]
     open(os.path.join(a.out, f"{day}.md"), "w").write("\n".join(lines))
