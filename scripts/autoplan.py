@@ -370,7 +370,7 @@ def main():
     plan["style"] = style
     if style == "reference":
         plan["reference_look"] = ref.get("grade") or {}
-        plan["look_strength"] = 0.7
+        plan["look_strength"] = 0.85   # grade v2: 0.7 washed out
         # on-screen text exactly as the reference has it (place, size, colour, timing, animation); the words
         # are the reference's until replaced with the user's own (Claude does that in the brief, step 3)
         line = [x for x in (a.line1, a.line2) if x]
